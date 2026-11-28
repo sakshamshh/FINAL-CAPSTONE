@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HQ - Ambulance Priority</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; color: #111; display: flex; flex-direction: column; height: 100vh; }
+  header { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: #111827; color: #fff; flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0 8px 0 0; }
+  #conn { font-size: 12px; padding: 2px 8px; border-radius: 10px; background: #6b7280; }
+  #conn.ok { background: #16a34a; } #conn.bad { background: #dc2626; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #map { flex: 1; } #map.placing { cursor: crosshair; }
+  aside { width: 400px; overflow-y: auto; border-left: 1px solid #d1d5db; padding: 10px; background: #f9fafb; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: #4b5563; margin: 14px 0 6px; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; }
+  .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .grow { flex: 1; } .muted { color: #6b7280; font-size: 12px; }
+  .dot { width: 12px; height: 12px; border-radius: 50%; background: #9ca3af; display: inline-block; flex: none; }
+  button { font: inherit; padding: 3px 9px; border: 1px solid #9ca3af; border-radius: 6px; background: #fff; cursor: pointer; }
+  button:hover { background: #f3f4f6; } button.on { background: #111827; color: #fff; border-color: #111827; }
+  button.danger { color: #b91c1c; border-color: #fca5a5; }
+  input { font: inherit; padding: 3px 6px; border: 1px solid #9ca3af; border-radius: 6px; }
+  input.num { width: 64px; }
+  .tag { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #e5e7eb; }
+  .tag.warn { background: #fef3c7; } .tag.good { background: #dcfce7; } .tag.bad { background: #fee2e2; }
+  .amb-icon { font-size: 22px; line-height: 22px; text-align: center; }
+  @media (max-width: 800px) { main { flex-direction: column; } aside { width: 100%; height: 45%; border-left: 0; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Ambulance Priority HQ</h1>
+  <span id="conn">connecting</span>
+  <span class="grow"></span>
+  <span class="muted" style="color:#d1d5db">All lights:</span>
+  <button data-all="normal">Auto</button>
+  <button data-all="red">Red</button>
+  <button data-all="green">Green</button>
+  <button data-all="off">Off</button>
+  <button id="keyBtn">Key</button>
+</header>
+<main>
+  <div id="map"></div>
+  <aside>
+    <h2>Traffic lights</h2>
+    <div id="lights"></div>
+    <div class="card">
+      <div class="row">
+        <input id="newId" placeholder="id (e.g. tl-1)" size="10">
+        <input id="newName" placeholder="name" size="12" class="grow">
+        <button id="addLight">Add light</button>
+      </div>
+      <div class="muted">Lights also add themselves when they connect. Then press "Place" and click the map.</div>
+    </div>
+    <h2>Ambulances</h2>
+    <div id="ambs"></div>
+  </aside>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+(function () {
+  var KEY = localStorage.getItem('hqkey') || '';
+  var snap = { lights: [], ambulances: [] };
+  var placing = null, fitted = false, ws = null;
+  var map = L.map('map').setView([30.3564, 76.3719], 15);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
+  var lightMarks = {}, lightCircles = {}, ambMarks = {};
+  var LAMP = { green: '#16a34a', red: '#dc2626', yellow: '#eab308' };
+
+  function el(tag, attrs, kids) {
+    var e = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'text') e.textContent = attrs[k]; else if (k === 'class') e.className = attrs[k];
+      else if (k.indexOf('on') === 0) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]);
+    });
+    (kids || []).forEach(function (c) { e.appendChild(c); });
+    return e;
+  }
+  function setConn(txt, cls) { var c = document.getElementById('conn'); c.textContent = txt; c.className = cls || ''; }
+
+  function api(method, path, body) {
+    return fetch(path, { method: method, headers: { 'X-Admin-Key': KEY, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+      if (r.status === 401) { askKey(); throw new Error('unauthorised'); }
+      if (!r.ok) return r.text().then(function (t) { alert(method + ' ' + path + ' failed: ' + t); throw new Error(t); });
+      return r.json();
+    });
+  }
+  function askKey() {
+    var k = prompt('Admin key (leave blank if none is set):', KEY);
+    if (k !== null) { KEY = k.trim(); localStorage.setItem('hqkey', KEY); connect(); }
+  }
+
+  // ---------- rendering ----------
+  function lampColor(l) { return l.online ? (LAMP[l.lamp] || '#9ca3af') : '#6b7280'; }
+  function modeText(l) {
+    if (l.override) return 'HQ override: ' + l.override;
+    if (l.mode === 'priority') return 'PRIORITY for ' + (l.amb || '?') + (l.dist_m != null ? ' (' + l.dist_m + ' m)' : '');
+    return 'automatic';
+  }
+  function render() {
+    renderLights(); renderAmbs(); renderMap();
+  }
+  function renderLights() {
+    var box = document.getElementById('lights'); box.textContent = '';
+    if (!snap.lights.length) box.appendChild(el('div', { class: 'muted', text: 'No lights yet.' }));
+    snap.lights.forEach(function (l) {
+      var dot = el('span', { class: 'dot' }); dot.style.background = lampColor(l);
+      var head = el('div', { class: 'row' }, [dot, el('b', { text: l.name || l.id }), el('span', { class: 'muted grow', text: l.id }),
+        el('span', { class: 'tag ' + (l.online ? 'good' : 'bad'), text: l.online ? 'online' : (l.connected ? 'silent' : 'offline') })]);
+      var modes = el('div', { class: 'row' });
+      [['normal', 'Auto'], ['green', 'Green'], ['red', 'Red'], ['yellow', 'Yellow'], ['off', 'Off']].forEach(function (m) {
+        var on = (m[0] === 'normal' && !l.override) || l.override === m[0];
+        modes.appendChild(el('button', { class: on ? 'on' : '', text: m[1], onclick: function () {
+          api('PUT', '/api/lights/' + encodeURIComponent(l.id) + '/override', { mode: m[0] }); } }));
+      });
+      var radius = el('input', { class: 'num', type: 'number', min: 10, max: 300, value: l.radius_m, title: 'trigger radius (m)' });
+      radius.addEventListener('change', function () { api('PATCH', '/api/lights/' + encodeURIComponent(l.id), { radius_m: Number(radius.value) }); });
+      var place = el('div', { class: 'row' }, [
+        el('button', { class: placing === l.id ? 'on' : '', text: l.placed ? 'Move' : 'Place', onclick: function () {
+          placing = placing === l.id ? null : l.id; document.getElementById('map').classList.toggle('placing', !!placing); render(); } }),
+        el('button', { text: 'Use my GPS', onclick: function () { useMyGps(l.id); } }),
+        el('span', { class: 'muted', text: 'radius' }), radius, el('span', { class: 'muted', text: 'm' }), el('span', { class: 'grow' }),
+        el('button', { class: 'danger', text: 'Delete', onclick: function () {
+          if (confirm('Delete ' + (l.name || l.id) + '?')) api('DELETE', '/api/lights/' + encodeURIComponent(l.id)); } })]);
+      var meta = el('div', { class: 'muted', text: modeText(l) + (l.placed ? '' : '  -  not placed on the map') + (l.rssi != null ? '  -  ' + l.rssi + ' dBm' : '') });
+      box.appendChild(el('div', { class: 'card' }, [head, meta, modes, place]));
+    });
+  }
+  function renderAmbs() {
+    var box = document.getElementById('ambs'); box.textContent = '';
+    if (!snap.ambulances.length) box.appendChild(el('div', { class: 'muted', text: 'No ambulances yet.' }));
+    snap.ambulances.forEach(function (a) {
+      var state = !a.approved ? ['awaiting approval', 'warn'] : (a.online ? ['online', 'good'] : ['offline', 'bad']);
+      var head = el('div', { class: 'row' }, [el('b', { text: a.name || a.id }), el('span', { class: 'muted grow', text: a.id }),
+        el('span', { class: 'tag ' + state[1], text: state[0] })]);
+      var gps = a.online ? ((a.fix ? 'GPS fix' : 'NO FIX') + (a.sats != null ? ', ' + a.sats + ' sats' : '') + (a.hdop != null ? ', hdop ' + a.hdop : '')
+        + ', ' + a.speed_kmh + ' km/h' + (a.reason && a.reason !== 'pending_approval' ? '  -  ignored: ' + a.reason : '')) : (a.age_s != null ? 'last seen ' + Math.round(a.age_s) + ' s ago' : 'never seen');
+      var acts = el('div', { class: 'row' }, [
+        a.approved ? el('button', { text: 'Revoke', onclick: function () { api('POST', '/api/ambulances/' + encodeURIComponent(a.id) + '/revoke'); } })
+                   : el('button', { class: 'on', text: 'Approve', onclick: function () { api('POST', '/api/ambulances/' + encodeURIComponent(a.id) + '/approve'); } }),
+        el('span', { class: 'grow' }),
+        el('button', { class: 'danger', text: 'Remove', onclick: function () {
+          if (confirm('Remove ' + (a.name || a.id) + '?')) api('DELETE', '/api/ambulances/' + encodeURIComponent(a.id)); } })]);
+      box.appendChild(el('div', { class: 'card' }, [head, el('div', { class: 'muted', text: gps }), acts]));
+    });
+  }
+  function renderMap() {
+    var pts = [], seen = {};
+    snap.lights.forEach(function (l) {
+      if (!l.placed) return; seen[l.id] = 1; pts.push([l.lat, l.lng]);
+      var col = lampColor(l);
+      if (!lightMarks[l.id]) {
+        lightMarks[l.id] = L.circleMarker([l.lat, l.lng], { radius: 9, weight: 2, color: '#111', fillOpacity: 1 }).addTo(map);
+        lightCircles[l.id] = L.circle([l.lat, l.lng], { radius: l.radius_m, weight: 1, color: '#2563eb', fillOpacity: 0.05 }).addTo(map);
+      }
+      lightMarks[l.id].setLatLng([l.lat, l.lng]).setStyle({ fillColor: col }).bindTooltip((l.name || l.id) + ' - ' + modeText(l));
+      lightCircles[l.id].setLatLng([l.lat, l.lng]).setRadius(l.radius_m).setStyle({ color: l.mode === 'priority' ? '#16a34a' : '#2563eb' });
+    });
+    Object.keys(lightMarks).forEach(function (id) { if (!seen[id]) { map.removeLayer(lightMarks[id]); map.removeLayer(lightCircles[id]); delete lightMarks[id]; delete lightCircles[id]; } });
+    var aseen = {};
+    snap.ambulances.forEach(function (a) {
+      if (a.lat == null || a.lng == null) return; aseen[a.id] = 1; pts.push([a.lat, a.lng]);
+      var op = a.online ? 1 : 0.35;
+      if (!ambMarks[a.id]) ambMarks[a.id] = L.marker([a.lat, a.lng], { icon: L.divIcon({ className: '', html: '<div class="amb-icon">&#128657;</div>', iconSize: [24, 24] }) }).addTo(map);
+      ambMarks[a.id].setLatLng([a.lat, a.lng]).setOpacity(op).bindTooltip((a.name || a.id) + (a.approved ? '' : ' (pending)'));
+    });
+    Object.keys(ambMarks).forEach(function (id) { if (!aseen[id]) { map.removeLayer(ambMarks[id]); delete ambMarks[id]; } });
+    if (!fitted && pts.length) { fitted = true; map.fitBounds(L.latLngBounds(pts).pad(0.3), { maxZoom: 17 }); }
+  }
+
+  // ---------- actions ----------
+  map.on('click', function (e) {
+    if (!placing) return;
+    var id = placing; placing = null; document.getElementById('map').classList.remove('placing');
+    api('PATCH', '/api/lights/' + encodeURIComponent(id), { lat: e.latlng.lat, lng: e.latlng.lng });
+  });
+  function useMyGps(id) {
+    if (!navigator.geolocation) { alert('No geolocation in this browser'); return; }
+    navigator.geolocation.getCurrentPosition(function (p) {
+      api('PATCH', '/api/lights/' + encodeURIComponent(id), { lat: p.coords.latitude, lng: p.coords.longitude });
+    }, function (err) { alert('Could not read your location: ' + err.message); }, { enableHighAccuracy: true, timeout: 15000 });
+  }
+  document.getElementById('addLight').addEventListener('click', function () {
+    var id = document.getElementById('newId').value.trim();
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(id)) { alert('Id: letters, digits, - and _ only'); return; }
+    api('POST', '/api/lights', { id: id, name: document.getElementById('newName').value.trim() }).then(function () {
+      document.getElementById('newId').value = ''; document.getElementById('newName').value = ''; });
+  });
+  document.querySelectorAll('[data-all]').forEach(function (b) {
+    b.addEventListener('click', function () { api('PUT', '/api/override', { mode: b.getAttribute('data-all') }); });
+  });
+  document.getElementById('keyBtn').addEventListener('click', askKey);
+
+  // ---------- live feed ----------
+  var retry = null, poll = null;
+  function setSnap(s) { snap = { lights: s.lights || [], ambulances: s.ambulances || [] }; render(); }
+  function connect() {
+    if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} }
+    clearTimeout(retry);
+    api('GET', '/api/snapshot').then(setSnap).catch(function () {});
+    var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    ws = new WebSocket(proto + location.host + '/ws/hq?key=' + encodeURIComponent(KEY));
+    ws.onopen = function () { setConn('live', 'ok'); clearInterval(poll); poll = null; };
+    ws.onmessage = function (e) { var m = JSON.parse(e.data); if (m.type === 'snapshot') setSnap(m); };
+    ws.onclose = function () {
+      setConn('reconnecting', 'bad');
+      if (!poll) poll = setInterval(function () { api('GET', '/api/snapshot').then(setSnap).catch(function () {}); }, 3000);
+      retry = setTimeout(connect, 3000);
+    };
+  }
+  connect();
+})();
+</script>
+</body>
+</html>
