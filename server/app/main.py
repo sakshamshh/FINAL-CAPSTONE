@@ -17,12 +17,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from .core import Hub
+from .firmware import KINDS, FirmwareStore
 from .store import Store
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -42,12 +43,13 @@ if not DEVICE_KEY:
 
 hub = Hub()
 store = Store()
+firmware = FirmwareStore(os.getenv("FIRMWARE_DIR") or str(Path(__file__).resolve().parent.parent / "firmware"))
 hq_clients: set = set()
 
 
 # ---------- auth ----------
 def _ok(expected: str, given: Optional[str]) -> bool:
-    return (not expected) or (given is not None and hmac.compare_digest(expected, given))
+    return (not expected) or (given is not None and hmac.compare_digest(expected.encode(), given.encode()))
 
 
 def require_admin(x_admin_key: Optional[str] = Header(None)) -> None:
@@ -58,6 +60,12 @@ def require_admin(x_admin_key: Optional[str] = Header(None)) -> None:
 def require_device(x_device_key: Optional[str] = Header(None)) -> None:
     if not _ok(DEVICE_KEY, x_device_key):
         raise HTTPException(status_code=401, detail="bad device key")
+
+
+def full_snapshot() -> dict:
+    snap = hub.snapshot()
+    snap["firmware"] = {k: firmware.info(k) for k in KINDS}
+    return snap
 
 
 # ---------- push helpers ----------
@@ -81,7 +89,7 @@ async def push_changed() -> None:
 async def push_hq() -> None:
     if not hq_clients:
         return
-    data = json.dumps({"type": "snapshot", **hub.snapshot()})
+    data = json.dumps({"type": "snapshot", **full_snapshot()})
     dead = []
     for ws in list(hq_clients):
         try:
@@ -157,6 +165,7 @@ class LocationIn(BaseModel):
     sats: Optional[int] = Field(None, ge=0, le=60)
     hdop: Optional[float] = Field(None, ge=0, le=100)
     fix: bool = True
+    fw: str = Field("", max_length=16)
 
 
 class LightIn(BaseModel):
@@ -203,7 +212,7 @@ async def register(body: RegisterIn):
 async def location(body: LocationIn):
     is_new = body.id not in hub.ambulances
     res = hub.post_location(body.id, body.lat, body.lng, body.speed_kmh, body.course,
-                            body.sats, body.hdop, body.fix)
+                            body.sats, body.hdop, body.fix, fw=body.fw)
     amb = hub.ambulances[body.id]
     now = time.monotonic()
     if is_new or now - amb.last_persist > PERSIST_EVERY_S:
@@ -217,7 +226,7 @@ async def location(body: LocationIn):
 # ---------- HQ endpoints ----------
 @app.get("/api/snapshot", dependencies=[Depends(require_admin)])
 def snapshot():
-    return hub.snapshot()
+    return full_snapshot()
 
 
 @app.post("/api/ambulances/{amb_id}/approve", dependencies=[Depends(require_admin)])
@@ -300,6 +309,47 @@ async def override_all(body: OverrideIn):
     return {"mode": body.mode}
 
 
+# ---------- firmware (over-the-internet updates) ----------
+def require_device_or_query(x_device_key: Optional[str] = Header(None), key: str = Query("")) -> None:
+    # HTTPUpdate on the ESP32 is easiest with the key in the URL, so accept either.
+    if not (_ok(DEVICE_KEY, x_device_key) or _ok(DEVICE_KEY, key or None)):
+        raise HTTPException(status_code=401, detail="bad device key")
+
+
+@app.get("/api/firmware/{kind}/info", dependencies=[Depends(require_device_or_query)])
+def firmware_info(kind: str):
+    info = firmware.info(kind)
+    if info is None:
+        raise HTTPException(404, "no firmware uploaded")
+    return info
+
+
+@app.get("/api/firmware/{kind}/bin", dependencies=[Depends(require_device_or_query)])
+def firmware_bin(kind: str):
+    info = firmware.info(kind)
+    if info is None:
+        raise HTTPException(404, "no firmware uploaded")
+    return FileResponse(firmware.path(kind), media_type="application/octet-stream",
+                        headers={"x-MD5": info["md5"]})
+
+
+@app.post("/api/firmware/{kind}", dependencies=[Depends(require_admin)])
+async def firmware_upload(kind: str, request: Request):
+    if kind not in KINDS:
+        raise HTTPException(404, "unknown firmware kind")
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > 3_000_000:
+        raise HTTPException(413, "file too large")
+    data = await request.body()
+    try:
+        info = firmware.save(kind, data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    log.info("firmware %s uploaded: %s bytes md5 %s", kind, info["size"], info["md5"])
+    await push_hq()
+    return info
+
+
 # ---------- websockets ----------
 @app.websocket("/ws/light/{light_id}")
 async def ws_light(ws: WebSocket, light_id: str, key: str = Query("")):
@@ -336,6 +386,7 @@ async def ws_light(ws: WebSocket, light_id: str, key: str = Query("")):
                 light.reported_mode = str(msg.get("mode", ""))[:12] or None
                 rssi = msg.get("rssi")
                 light.rssi = rssi if isinstance(rssi, int) else None
+                light.fw = str(msg.get("fw", ""))[:16]
             await push_hq()
     except WebSocketDisconnect:
         pass
@@ -356,7 +407,7 @@ async def ws_hq(ws: WebSocket, key: str = Query("")):
     await ws.accept()
     hq_clients.add(ws)
     try:
-        await ws.send_text(json.dumps({"type": "snapshot", **hub.snapshot()}))
+        await ws.send_text(json.dumps({"type": "snapshot", **full_snapshot()}))
         while True:
             await ws.receive_text()
     except WebSocketDisconnect:

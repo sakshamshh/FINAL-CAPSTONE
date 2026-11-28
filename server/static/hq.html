@@ -58,13 +58,15 @@
     </div>
     <h2>Ambulances</h2>
     <div id="ambs"></div>
+    <h2>Firmware (over the internet)</h2>
+    <div id="fw"></div>
   </aside>
 </main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script>
 (function () {
   var KEY = localStorage.getItem('hqkey') || '';
-  var snap = { lights: [], ambulances: [] };
+  var snap = { lights: [], ambulances: [], firmware: {} };
   var placing = null, fitted = false, ws = null;
   var map = L.map('map').setView([30.3564, 76.3719], 15);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap' }).addTo(map);
@@ -103,7 +105,7 @@
     return 'automatic';
   }
   function render() {
-    renderLights(); renderAmbs(); renderMap();
+    renderLights(); renderAmbs(); renderFw(); renderMap();
   }
   function renderLights() {
     var box = document.getElementById('lights'); box.textContent = '';
@@ -127,7 +129,7 @@
         el('span', { class: 'muted', text: 'radius' }), radius, el('span', { class: 'muted', text: 'm' }), el('span', { class: 'grow' }),
         el('button', { class: 'danger', text: 'Delete', onclick: function () {
           if (confirm('Delete ' + (l.name || l.id) + '?')) api('DELETE', '/api/lights/' + encodeURIComponent(l.id)); } })]);
-      var meta = el('div', { class: 'muted', text: modeText(l) + (l.placed ? '' : '  -  not placed on the map') + (l.rssi != null ? '  -  ' + l.rssi + ' dBm' : '') });
+      var meta = el('div', { class: 'muted', text: modeText(l) + (l.placed ? '' : '  -  not placed on the map') + (l.rssi != null ? '  -  ' + l.rssi + ' dBm' : '') + fwTag('trafficlight', l.fw) });
       box.appendChild(el('div', { class: 'card' }, [head, meta, modes, place]));
     });
   }
@@ -140,6 +142,7 @@
         el('span', { class: 'tag ' + state[1], text: state[0] })]);
       var gps = a.online ? ((a.fix ? 'GPS fix' : 'NO FIX') + (a.sats != null ? ', ' + a.sats + ' sats' : '') + (a.hdop != null ? ', hdop ' + a.hdop : '')
         + ', ' + a.speed_kmh + ' km/h' + (a.reason && a.reason !== 'pending_approval' ? '  -  ignored: ' + a.reason : '')) : (a.age_s != null ? 'last seen ' + Math.round(a.age_s) + ' s ago' : 'never seen');
+      gps += fwTag('ambulance', a.fw);
       var acts = el('div', { class: 'row' }, [
         a.approved ? el('button', { text: 'Revoke', onclick: function () { api('POST', '/api/ambulances/' + encodeURIComponent(a.id) + '/revoke'); } })
                    : el('button', { class: 'on', text: 'Approve', onclick: function () { api('POST', '/api/ambulances/' + encodeURIComponent(a.id) + '/approve'); } }),
@@ -147,6 +150,37 @@
         el('button', { class: 'danger', text: 'Remove', onclick: function () {
           if (confirm('Remove ' + (a.name || a.id) + '?')) api('DELETE', '/api/ambulances/' + encodeURIComponent(a.id)); } })]);
       box.appendChild(el('div', { class: 'card' }, [head, el('div', { class: 'muted', text: gps }), acts]));
+    });
+  }
+  function fwTag(kind, fw) {
+    if (!fw) return '';
+    var info = snap.firmware && snap.firmware[kind];
+    if (!info) return '  -  fw ' + fw;
+    return '  -  fw ' + fw + (info.md5.indexOf(fw) === 0 ? ' (current)' : ' (old)');
+  }
+  function renderFw() {
+    var box = document.getElementById('fw');
+    // do not rebuild while a file is being chosen
+    if (box.querySelector('input:focus')) return;
+    box.textContent = '';
+    [['ambulance', 'Ambulance unit', snap.ambulances], ['trafficlight', 'Traffic light', snap.lights]].forEach(function (k) {
+      var info = snap.firmware && snap.firmware[k[0]];
+      var devs = k[2] || [];
+      var current = info ? devs.filter(function (d) { return d.fw && info.md5.indexOf(d.fw) === 0; }).length : 0;
+      var text = info ? ('uploaded ' + new Date(info.updated * 1000).toLocaleString() + ' - ' + Math.round(info.size / 1024) + ' KB - md5 ' + info.md5.slice(0, 8)
+        + ' - ' + current + ' of ' + devs.length + ' units on it') : 'nothing uploaded yet';
+      var file = el('input', { type: 'file', accept: '.bin' });
+      var btn = el('button', { class: 'on', text: 'Upload', onclick: function () {
+        if (!file.files.length) { alert('Choose the .ino.bin file first'); return; }
+        btn.disabled = true; btn.textContent = 'Uploading...';
+        fetch('/api/firmware/' + k[0], { method: 'POST', headers: { 'X-Admin-Key': KEY, 'Content-Type': 'application/octet-stream' }, body: file.files[0] })
+          .then(function (r) { return r.ok ? r.json() : r.text().then(function (t) { throw new Error(t); }); })
+          .then(function () { alert('Uploaded. Units pick it up within about a minute and reboot.'); })
+          .catch(function (e) { alert('Upload failed: ' + e.message); })
+          .then(function () { btn.disabled = false; btn.textContent = 'Upload'; });
+      } });
+      box.appendChild(el('div', { class: 'card' }, [el('div', { class: 'row' }, [el('b', { text: k[1] })]),
+        el('div', { class: 'muted', text: text }), el('div', { class: 'row' }, [file, btn])]));
     });
   }
   function renderMap() {
@@ -198,7 +232,7 @@
 
   // ---------- live feed ----------
   var retry = null, poll = null;
-  function setSnap(s) { snap = { lights: s.lights || [], ambulances: s.ambulances || [] }; render(); }
+  function setSnap(s) { snap = { lights: s.lights || [], ambulances: s.ambulances || [], firmware: s.firmware || {} }; render(); }
   function connect() {
     if (ws) { ws.onclose = null; try { ws.close(); } catch (e) {} }
     clearTimeout(retry);

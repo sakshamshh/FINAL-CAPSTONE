@@ -23,6 +23,10 @@
 #include <Adafruit_ILI9341.h>
 #include "config.h"
 
+#define FW_KIND     "ambulance"
+#define FW_BASE_URL SERVER_URL
+#include "fw_update.h"
+
 // ---------- hardware ----------
 Adafruit_ILI9341 tft(TFT_CS_PIN, TFT_DC_PIN, TFT_RST_PIN);
 TinyGPSPlus gps;
@@ -55,6 +59,7 @@ NetSnap g_net;
 SemaphoreHandle_t g_mtx;
 char g_id[16];                  // "amb-a1b2c3"
 volatile bool g_ota = false;
+volatile bool g_fwBusy = false;      // set while a firmware download is running
 
 struct Lock {
   Lock() { xSemaphoreTake(g_mtx, portMAX_DELAY); }
@@ -128,11 +133,11 @@ void postLocation(uint32_t& nextIntervalMs) {
 
   char course[24] = "";
   if (g.courseValid) snprintf(course, sizeof course, "\"course\":%.0f,", g.course);
-  char body[256];
+  char body[300];
   snprintf(body, sizeof body,
-           "{\"id\":\"%s\",\"lat\":%.6f,\"lng\":%.6f,\"speed_kmh\":%.1f,%s\"sats\":%d,\"hdop\":%.1f,\"fix\":%s}",
+           "{\"id\":\"%s\",\"lat\":%.6f,\"lng\":%.6f,\"speed_kmh\":%.1f,%s\"sats\":%d,\"hdop\":%.1f,\"fix\":%s,\"fw\":\"%s\"}",
            g_id, g.fix ? g.lat : 0.0, g.fix ? g.lng : 0.0, g.speedKmh, course, g.sats, g.hdop,
-           g.fix ? "true" : "false");
+           g.fix ? "true" : "false", g_fwId.c_str());
 
   JsonDocument doc;
   int code = httpPostJson("/api/location", body, doc);
@@ -171,6 +176,7 @@ void netTask(void*) {
 
   bool registered = false;
   uint32_t nextPost = 0, lastOk = millis(), lastReg = 0;
+  uint32_t lastFw = millis() - (FW_CHECK_EVERY_MS - FW_FIRST_CHECK_MS);
   uint32_t interval = 1000;
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
@@ -200,6 +206,12 @@ void netTask(void*) {
         Serial.println("[net] server unreachable too long, rebooting");
         ESP.restart();
       }
+    }
+    if (millis() - lastFw >= FW_CHECK_EVERY_MS) {
+      lastFw = millis();
+      bool skip;
+      { Lock l; skip = !g_net.serverOk || g_net.nearActive; }   // never update while holding a light green
+      if (!skip) fwCheckAndUpdate(secureClient, g_fwBusy);
     }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
@@ -341,6 +353,7 @@ void setup() {
   tft.setCursor(10, 130); tft.print("AMBULANCE UNIT");
   tft.setCursor(10, 160); tft.print(g_id);
 
+  fwInit();
   GPS_SERIAL.setRxBufferSize(1024);
   GPS_SERIAL.begin(GPS_BAUD, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
 
@@ -358,6 +371,22 @@ void loop() {
   if (WiFi.status() == WL_CONNECTED && !otaStarted) startOta();
   if (otaStarted) ArduinoOTA.handle();
   if (g_ota) return;
+
+  static bool fwShown = false;
+  if (g_fwBusy) {
+    if (!fwShown) {
+      fwShown = true;
+      tft.fillScreen(C_BG);
+      tft.setTextColor(C_TEXT, C_BG);
+      tft.setTextSize(3);
+      tft.setCursor(10, 110); tft.print("UPDATING");
+      tft.setTextSize(2);
+      tft.setCursor(10, 150); tft.print("Do not unplug");
+    }
+    delay(20);
+    return;
+  }
+  if (fwShown) { fwShown = false; drawStatic(); }
 
   static uint32_t lastDraw = 0;
   if (millis() - lastDraw >= 250) {

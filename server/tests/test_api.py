@@ -1,6 +1,8 @@
 import os
 os.environ["ADMIN_KEY"] = "adm"
 os.environ["DEVICE_KEY"] = "dev"
+import tempfile
+os.environ["FIRMWARE_DIR"] = tempfile.mkdtemp()
 os.environ.pop("SUPABASE_URL", None)
 os.environ.pop("SUPABASE_KEY", None)
 
@@ -152,3 +154,61 @@ def test_light_crud_and_unplaced_light_ignored(client):
         assert client.patch("/api/lights/tl-9", json={"lat": 30.0, "lng": 76.0, "radius_m": 80}, headers=ADM).status_code == 200
     assert client.delete("/api/lights/tl-9", headers=ADM).status_code == 200
     assert client.delete("/api/lights/tl-9", headers=ADM).status_code == 404
+
+
+# ---------- firmware ----------
+def fake_image(n=200_000, magic=0xE9):
+    return bytes([magic]) + bytes((i * 7) % 256 for i in range(n - 1))
+
+
+def test_firmware_upload_download_and_auth(client, tmp_path):
+    img = fake_image()
+    # upload needs the admin key
+    assert client.post("/api/firmware/ambulance", content=img).status_code == 401
+    assert client.post("/api/firmware/ambulance", content=img, headers=DEV).status_code == 401
+    # nothing uploaded yet
+    assert client.get("/api/firmware/ambulance/info", headers=DEV).status_code == 404
+    # validation
+    assert client.post("/api/firmware/ambulance", content=b"\xe9" * 50, headers=ADM).status_code == 400
+    assert client.post("/api/firmware/ambulance", content=fake_image(magic=0x00), headers=ADM).status_code == 400
+    assert client.post("/api/firmware/toaster", content=img, headers=ADM).status_code == 404
+    # good upload
+    r = client.post("/api/firmware/ambulance", content=img, headers={**ADM, "Content-Type": "application/octet-stream"})
+    assert r.status_code == 200
+    import hashlib
+    md5 = hashlib.md5(img).hexdigest()
+    assert r.json()["md5"] == md5 and r.json()["size"] == len(img)
+    # device: header key or query key
+    assert client.get("/api/firmware/ambulance/info", headers=DEV).json()["md5"] == md5
+    assert client.get("/api/firmware/ambulance/info?key=dev").json()["md5"] == md5
+    assert client.get("/api/firmware/ambulance/info?key=nope").status_code == 401
+    assert client.get("/api/firmware/ambulance/info").status_code == 401
+    b = client.get("/api/firmware/ambulance/bin?key=dev")
+    assert b.status_code == 200 and b.content == img
+    assert b.headers["x-md5"] == md5 and int(b.headers["content-length"]) == len(img)
+    # a different kind is still empty; snapshot reports both
+    assert client.get("/api/firmware/trafficlight/info?key=dev").status_code == 404
+    snap = client.get("/api/snapshot", headers=ADM).json()
+    assert snap["firmware"]["ambulance"]["md5"] == md5 and snap["firmware"]["trafficlight"] is None
+    # replacing changes the md5
+    img2 = fake_image(210_000)
+    client.post("/api/firmware/ambulance", content=img2, headers=ADM)
+    assert client.get("/api/firmware/ambulance/info?key=dev").json()["md5"] == hashlib.md5(img2).hexdigest()
+
+
+def test_non_ascii_key_is_rejected_not_crashed(client):
+    r = client.get("/api/firmware/ambulance/info", params={"key": "café"})
+    assert r.status_code == 401
+
+
+def test_device_fw_reported_in_snapshot(client):
+    client.post("/api/location", json={"id": "amb-1", "lat": 30.0, "lng": 76.0, "fw": "abcd1234"}, headers=DEV)
+    with client.websocket_connect("/ws/light/tl-1?key=dev") as ws:
+        ws.receive_json()
+        ws.send_json({"type": "status", "lamp": "red", "mode": "normal", "rssi": -50, "fw": "ef567890"})
+        for _ in range(5):
+            snap = client.get("/api/snapshot", headers=ADM).json()
+            if snap["lights"][0]["fw"]:
+                break
+    assert snap["ambulances"][0]["fw"] == "abcd1234"
+    assert snap["lights"][0]["fw"] == "ef567890"

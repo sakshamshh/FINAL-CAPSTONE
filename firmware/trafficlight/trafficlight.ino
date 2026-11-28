@@ -17,6 +17,10 @@
 #include <ArduinoOTA.h>
 #include "config.h"
 
+#define FW_KIND     "trafficlight"
+#define FW_BASE_URL "https://" SERVER_HOST
+#include "fw_update.h"
+
 WiFiMulti wifiMulti;
 WebSocketsClient ws;
 
@@ -28,6 +32,8 @@ volatile uint32_t g_cmdAt = 0;      // millis() of the last server message
 volatile bool     g_wsUp = false;
 volatile uint8_t  g_lamp = L_OFF;
 volatile uint8_t  g_effective = CMD_NORMAL;
+volatile bool     g_fwBusy = false;
+WiFiClientSecure  fwClient;
 
 #define PIN_ON   (RELAY_ACTIVE_LOW ? LOW : HIGH)
 #define PIN_OFF  (RELAY_ACTIVE_LOW ? HIGH : LOW)
@@ -130,9 +136,9 @@ void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
 
 void sendStatus() {
   if (!g_wsUp) return;
-  char body[120];
-  snprintf(body, sizeof body, "{\"type\":\"status\",\"lamp\":\"%s\",\"mode\":\"%s\",\"rssi\":%d}",
-           lampName(g_lamp), cmdName(g_effective), WiFi.RSSI());
+  char body[160];
+  snprintf(body, sizeof body, "{\"type\":\"status\",\"lamp\":\"%s\",\"mode\":\"%s\",\"rssi\":%d,\"fw\":\"%s\"}",
+           lampName(g_lamp), cmdName(g_effective), WiFi.RSSI(), g_fwId.c_str());
   ws.sendTXT(body);
 }
 
@@ -141,8 +147,10 @@ void netTask(void*) {
   for (size_t i = 0; i < sizeof(WIFI_NETWORKS) / sizeof(WIFI_NETWORKS[0]); i++)
     wifiMulti.addAP(WIFI_NETWORKS[i].ssid, WIFI_NETWORKS[i].pass);
 
+  fwClient.setInsecure();   // demo: encrypted, but the server certificate is not verified
   bool wsStarted = false, otaStarted = false;
   uint32_t lastStatus = 0;
+  uint32_t lastFw = millis() - (FW_CHECK_EVERY_MS - FW_FIRST_CHECK_MS);
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
       g_wsUp = false;
@@ -166,6 +174,11 @@ void netTask(void*) {
     ws.loop();
     ArduinoOTA.handle();
     if (millis() - lastStatus > 5000) { lastStatus = millis(); sendStatus(); }
+    if (millis() - lastFw >= FW_CHECK_EVERY_MS) {
+      lastFw = millis();
+      // only while the lamps run their normal cycle: never update mid-priority or mid-override
+      if (g_wsUp && g_effective == CMD_NORMAL) fwCheckAndUpdate(fwClient, g_fwBusy);
+    }
     vTaskDelay(pdMS_TO_TICKS(5));
   }
 }
@@ -193,6 +206,7 @@ void setup() {
   bootLampTest();
 #endif
   startPhase(PH_RED);
+  fwInit();
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);

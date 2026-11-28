@@ -25,6 +25,18 @@ Edit only `config.h` in each sketch: Wi-Fi list, `DEVICE_KEY` (same as Render), 
 - `firmware/ambulance`: wiring is in the top comment of `ambulance.ino`.
 - `firmware/trafficlight`: check `PIN_*` and `RELAY_ACTIVE_LOW`. At power-up it lights red, yellow, green for 0.7 s each; if that shows the reverse pattern, flip `RELAY_ACTIVE_LOW`.
 
+### Updating over the internet
+The first flash of each unit has to be over USB. After that:
+1. Change the sketch, then Arduino IDE: Sketch > Export Compiled Binary. Take `<sketch>.ino.bin` from the sketch folder (not the `.bootloader`, `.partitions` or `.merged` files).
+2. HQ page > Firmware card > choose the file for that unit type > Upload.
+3. Each unit checks the server about 30 s after boot and then every minute. If the MD5 differs it downloads, verifies and reboots. The HQ cards show each unit's firmware id with (current) or (old).
+- The ambulance does not update while it holds a light green; the traffic light only updates while it is on its normal cycle (never mid-priority or mid-override).
+- The ambulance screen shows UPDATING while it downloads: do not unplug it.
+- Needs a partition scheme with two app slots (the Arduino default "Default 4MB with spiffs" is fine; "Huge APP" is not).
+- Render's free disk is wiped on restart, so an upload from HQ lasts until then. To make a build permanent, commit it as `server/firmware/ambulance.bin` or `server/firmware/trafficlight.bin`.
+- The download is HTTPS but the server certificate is not verified (`setInsecure`), and anyone with `DEVICE_KEY` can read the firmware. Fine for a demo, not for production.
+- A bad upload that boots and crashes cannot be fixed over the internet: reflash over USB.
+
 ## 3. Demo flow
 1. Power the light: it appears in HQ (unplaced). Press Place, click the map where it stands (or Use my GPS next to it).
 2. Power the ambulance unit outdoors/at a window. It appears as "awaiting approval": press Approve.

@@ -30,6 +30,7 @@ class Ambulance:
     last_seen: Optional[float] = None       # monotonic, any post
     last_good: Optional[float] = None       # monotonic, last post with an accepted fix
     last_persist: float = 0.0
+    fw: str = ""
 
 
 @dataclass
@@ -44,6 +45,7 @@ class Light:
     lamp: Optional[str] = None              # last lamp reported by the device
     reported_mode: Optional[str] = None
     rssi: Optional[int] = None
+    fw: str = ""
     last_status: Optional[float] = None     # monotonic
     last_cmd: Optional[Dict[str, Any]] = None
 
@@ -92,13 +94,14 @@ class Hub:
 
     def post_location(self, amb_id: str, lat: float, lng: float, speed_kmh: Optional[float],
                       course: Optional[float], sats: Optional[int], hdop: Optional[float],
-                      fix: bool, now: Optional[float] = None) -> Dict[str, Any]:
+                      fix: bool, now: Optional[float] = None, fw: str = "") -> Dict[str, Any]:
         now = time.monotonic() if now is None else now
         amb = self.register_ambulance(amb_id)
         amb.last_seen = now
         amb.fix = bool(fix)
         amb.sats = sats
         amb.hdop = hdop
+        amb.fw = fw
 
         accepted = False
         reason = ""
@@ -230,7 +233,7 @@ class Hub:
                 "id": a.id, "name": a.name, "vehicle": a.vehicle, "approved": a.approved,
                 "lat": a.lat, "lng": a.lng, "speed_kmh": round(a.speed_ms * 3.6, 1),
                 "course": a.course, "sats": a.sats, "hdop": a.hdop, "fix": a.fix,
-                "reason": a.reject_reason, "age_s": age,
+                "reason": a.reject_reason, "age_s": age, "fw": a.fw,
                 "online": age is not None and age <= STALE_S,
                 "zones": self.geo.active_lights(a.id),
             })
@@ -242,7 +245,7 @@ class Hub:
                 "id": l.id, "name": l.name, "lat": l.lat, "lng": l.lng, "radius_m": l.radius_m,
                 "placed": l.placed, "online": l.ws is not None and age is not None and age <= LIGHT_STALE_S,
                 "connected": l.ws is not None, "lamp": l.lamp, "reported_mode": l.reported_mode,
-                "rssi": l.rssi, "override": l.override, "mode": cmd["mode"], "src": cmd["src"],
+                "rssi": l.rssi, "fw": l.fw, "override": l.override, "mode": cmd["mode"], "src": cmd["src"],
                 "amb": cmd.get("amb"), "dist_m": cmd.get("dist_m"),
             })
         return {"ambulances": ambs, "lights": lights}
