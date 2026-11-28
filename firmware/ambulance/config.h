@@ -33,6 +33,7 @@ static const WifiCred WIFI_NETWORKS[] = {
 // ---- Display ----
 // 0 = portrait, pins at the bottom.  If the screen is upside down use 2.
 #define TFT_ROTATION 0
+#define TFT_SPI_HZ   20000000   // lower (e.g. 10000000) if the screen shows noise or a glitchy corner
 
 // ---- Behaviour ----
 #define GPS_MAX_AGE_MS     3000   // a fix older than this counts as lost

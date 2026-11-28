@@ -347,7 +347,7 @@ void setup() {
   if (strcmp(DEVICE_KEY, "change-me-device-key") == 0) Serial.println("WARNING: DEVICE_KEY is still the default");
   if (strcmp(OTA_PASSWORD, "change-me-ota") == 0) Serial.println("WARNING: OTA_PASSWORD is still the default");
 
-  tft.begin();
+  tft.begin(TFT_SPI_HZ);
   tft.setRotation(TFT_ROTATION);
   tft.fillScreen(C_BG);
   tft.setTextColor(C_TEXT, C_BG);
