@@ -349,6 +349,12 @@ void setup() {
 
   tft.begin(TFT_SPI_HZ);
   tft.setRotation(TFT_ROTATION);
+  {
+    static const uint8_t madctl[4] = {0x48, 0x28, 0x88, 0xE8};   // Adafruit's per-rotation values
+    uint8_t m = madctl[TFT_ROTATION & 3] ^ TFT_MADCTL_XOR;
+    tft.sendCommand(0x36, &m, 1);
+    tft.invertDisplay(TFT_INVERT);
+  }
   tft.fillScreen(C_BG);
   tft.setTextColor(C_TEXT, C_BG);
   tft.setTextSize(2);

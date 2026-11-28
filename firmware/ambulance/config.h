@@ -32,8 +32,11 @@ static const WifiCred WIFI_NETWORKS[] = {
 
 // ---- Display ----
 // 0 = portrait, pins at the bottom.  If the screen is upside down use 2.
-#define TFT_ROTATION 0
-#define TFT_SPI_HZ   20000000   // lower (e.g. 10000000) if the screen shows noise or a glitchy corner
+// Screen settings: run the tftcal calibrator sketch and paste its 4 lines here.
+#define TFT_ROTATION   0
+#define TFT_MADCTL_XOR 0x00      // 0x08 swaps red/blue, 0x40 mirrors left-right, 0x80 mirrors up-down
+#define TFT_INVERT     0         // 1 = inverted colours
+#define TFT_SPI_HZ     20000000UL
 
 // ---- Behaviour ----
 #define GPS_MAX_AGE_MS     3000   // a fix older than this counts as lost
