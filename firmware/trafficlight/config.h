@@ -11,7 +11,7 @@ static const WifiCred WIFI_NETWORKS[] = {
 };
 
 // ---- Server ----
-#define SERVER_HOST  "server-only-capstone.onrender.com"
+#define SERVER_HOST  "final-capstone-db9a.onrender.com"
 #define SERVER_PORT  443
 #define DEVICE_KEY   "change-me-device-key"   // must equal DEVICE_KEY on Render (letters, digits, - _ only)
 
