@@ -33,11 +33,11 @@ static const WifiCred WIFI_NETWORKS[] = {
 // ---- Display ----
 // 0 = portrait, pins at the bottom.  If the screen is upside down use 2.
 // Screen settings: run the tftcal calibrator sketch and paste its 4 lines here.
-#define TFT_DRIVER     0         // 0 = ILI9341, 1 = ST7789 (needs library "Adafruit ST7735 and ST7789 Library")
+#define TFT_DRIVER     1         // 0 = ILI9341, 1 = ST7789 (needs library "Adafruit ST7735 and ST7789 Library")
 #define TFT_ROTATION   0
 #define TFT_MADCTL_XOR 0x00      // 0x08 swaps red/blue, 0x40 mirrors left-right, 0x80 mirrors up-down
 #define TFT_INVERT     0         // 1 = inverted colours
-#define TFT_SPI_HZ     20000000UL
+#define TFT_SPI_HZ     10000000UL
 
 // ---- Behaviour ----
 #define GPS_MAX_AGE_MS     3000   // a fix older than this counts as lost
