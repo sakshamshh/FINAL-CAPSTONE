@@ -3,6 +3,7 @@ main.py handles transport, this module decides what each light should do."""
 from __future__ import annotations
 
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -61,6 +62,19 @@ class Hub:
         self.geo = Geofence()
         self.evals: Dict[str, Dict[str, Eval]] = {}   # amb_id -> light_id -> Eval
         self.seq = 0
+        self.events: deque = deque(maxlen=80)          # activity feed shown on the HQ page
+
+    # ---------- activity feed ----------
+    def log(self, kind: str, text: str) -> None:
+        self.events.append({"t": round(time.time(), 1), "kind": kind, "text": text})
+
+    def _amb_label(self, amb_id: str) -> str:
+        a = self.ambulances.get(amb_id)
+        return (a.name or a.id) if a else amb_id
+
+    def _light_label(self, light_id: str) -> str:
+        l = self.lights.get(light_id)
+        return (l.name or l.id) if l else light_id
 
     # ---------- ambulances ----------
     def register_ambulance(self, amb_id: str, name: str = "", vehicle: str = "") -> Ambulance:
@@ -68,6 +82,7 @@ class Hub:
         if amb is None:
             amb = Ambulance(id=amb_id, name=name or amb_id, vehicle=vehicle)
             self.ambulances[amb_id] = amb
+            self.log("unit", f"{amb.name} connected, waiting for approval")
         else:
             if name:
                 amb.name = name
@@ -79,6 +94,8 @@ class Hub:
         amb = self.ambulances.get(amb_id)
         if amb is None:
             return None
+        if amb.approved != approved:
+            self.log("unit", f"{amb.name or amb.id} {'approved' if approved else 'revoked'}")
         amb.approved = approved
         if not approved:
             self.geo.release_all(amb_id)
@@ -86,8 +103,10 @@ class Hub:
         return amb
 
     def remove_ambulance(self, amb_id: str) -> bool:
-        if self.ambulances.pop(amb_id, None) is None:
+        gone = self.ambulances.pop(amb_id, None)
+        if gone is None:
             return False
+        self.log("unit", f"{gone.name or gone.id} removed")
         self.geo.forget(amb_id)
         self.evals.pop(amb_id, None)
         return True
@@ -112,6 +131,7 @@ class Hub:
                     speed_ms=None if speed_kmh is None else max(0.0, speed_kmh) / 3.6,
                     course=course, sats=sats, hdop=hdop, valid=bool(fix))
             refs = [LightRef(l.id, l.lat, l.lng, l.radius_m) for l in self.lights.values() if l.placed]
+            before = set(self.geo.active_lights(amb_id))
             result = self.geo.update(amb_id, f, refs)
             tr = self.geo.track(amb_id)
             if result is None:
@@ -123,6 +143,11 @@ class Hub:
                 self.evals[amb_id] = {e.light_id: e for e in result}
                 amb.speed_ms = tr.speed_ms
                 amb.course = tr.course
+                after = set(self.geo.active_lights(amb_id))
+                for lid in sorted(after - before):
+                    self.log("zone", f"{self._amb_label(amb_id)} entered {self._light_label(lid)}: priority on")
+                for lid in sorted(before - after):
+                    self.log("zone", f"{self._amb_label(amb_id)} passed {self._light_label(lid)}: back to normal")
         amb.reject_reason = reason
         # map position: pending units always, approved units only when the fix was accepted
         if fix and (accepted or not amb.approved) and not (abs(lat) < 1e-6 and abs(lng) < 1e-6):
@@ -146,6 +171,7 @@ class Hub:
         if light is None:
             light = Light(id=light_id, name=name or light_id)
             self.lights[light_id] = light
+            self.log("light", f"{light.name} added")
         if name:
             light.name = name
         if lat is not None and lng is not None:
@@ -155,18 +181,23 @@ class Hub:
         return light
 
     def remove_light(self, light_id: str) -> bool:
-        return self.lights.pop(light_id, None) is not None
+        gone = self.lights.pop(light_id, None)
+        if gone is not None:
+            self.log("light", f"{gone.name or gone.id} removed")
+        return gone is not None
 
     def set_override(self, light_id: str, mode: str) -> Optional[Light]:
         light = self.lights.get(light_id)
         if light is None:
             return None
         light.override = None if mode == "normal" else mode
+        self.log("override", f"HQ set {light.name or light.id} to " + ("automatic" if mode == "normal" else mode))
         return light
 
     def set_override_all(self, mode: str) -> None:
         for light in self.lights.values():
             light.override = None if mode == "normal" else mode
+        self.log("override", "HQ set all lights to " + ("automatic" if mode == "normal" else mode))
 
     # ---------- decisions ----------
     def active_ambulances(self, light_id: str) -> List[tuple]:
@@ -218,6 +249,8 @@ class Hub:
             # posting "no fix" cannot hold a light green
             if amb.last_good is not None and now - amb.last_good > STALE_S:
                 if self.geo.active_lights(amb_id) or amb_id in self.evals:
+                    if self.geo.active_lights(amb_id):
+                        self.log("zone", f"{self._amb_label(amb_id)} stopped reporting: lights released")
                     self.geo.release_all(amb_id)
                     self.evals.pop(amb_id, None)
                     changed = True
@@ -236,6 +269,7 @@ class Hub:
                 "reason": a.reject_reason, "age_s": age, "fw": a.fw,
                 "online": age is not None and age <= STALE_S,
                 "zones": self.geo.active_lights(a.id),
+                "nearest": self.nearest(a.id) if a.approved else None,
             })
         lights = []
         for l in self.lights.values():
@@ -248,4 +282,5 @@ class Hub:
                 "rssi": l.rssi, "fw": l.fw, "override": l.override, "mode": cmd["mode"], "src": cmd["src"],
                 "amb": cmd.get("amb"), "dist_m": cmd.get("dist_m"),
             })
-        return {"ambulances": ambs, "lights": lights}
+        return {"ambulances": ambs, "lights": lights, "events": list(self.events)[::-1][:40],
+                "server_time": round(time.time(), 1)}

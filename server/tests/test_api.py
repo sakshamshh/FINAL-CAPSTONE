@@ -212,3 +212,32 @@ def test_device_fw_reported_in_snapshot(client):
                 break
     assert snap["ambulances"][0]["fw"] == "abcd1234"
     assert snap["lights"][0]["fw"] == "ef567890"
+
+
+# ---------- activity feed ----------
+def test_events_and_nearest_in_snapshot(client):
+    client.post("/api/lights", json={"id": "tl-1", "name": "Gate", "lat": 30.0, "lng": 76.0, "radius_m": 60}, headers=ADM)
+    client.post("/api/ambulances/amb-1/approve", headers=ADM)  # unknown yet -> 404, fine
+    client.post("/api/location", json={"id": "amb-1", "lat": 30.0005, "lng": 76.0, "speed_kmh": 30, "course": 180, "sats": 9, "hdop": 1.0}, headers=DEV)
+    client.post("/api/ambulances/amb-1/approve", headers=ADM)
+    client.put("/api/lights/tl-1/override", json={"mode": "green"}, headers=ADM)
+    client.put("/api/lights/tl-1/override", json={"mode": "normal"}, headers=ADM)
+    snap = client.get("/api/snapshot", headers=ADM).json()
+    texts = [e["text"] for e in snap["events"]]
+    assert any("added" in t for t in texts)
+    assert any("waiting for approval" in t for t in texts)
+    assert any("approved" in t for t in texts)
+    assert any("to green" in t for t in texts) and any("to automatic" in t for t in texts)
+    assert snap["events"][0]["t"] >= snap["events"][-1]["t"]       # newest first
+    assert "server_time" in snap
+    assert snap["ambulances"][0]["nearest"] is None                 # no accepted fix yet
+
+
+def test_zone_events(client):
+    client.post("/api/lights", json={"id": "tl-z", "name": "Zone", "lat": 30.0, "lng": 76.0, "radius_m": 80}, headers=ADM)
+    client.post("/api/location", json={"id": "amb-z", "lat": 30.0006, "lng": 76.0, "sats": 9, "hdop": 1.0}, headers=DEV)
+    client.post("/api/ambulances/amb-z/approve", headers=ADM)
+    for i in range(4):   # moving south toward the light, then past it
+        client.post("/api/location", json={"id": "amb-z", "lat": 30.0004 - i * 0.0002, "lng": 76.0, "speed_kmh": 36, "course": 180, "sats": 9, "hdop": 1.0}, headers=DEV)
+    texts = [e["text"] for e in client.get("/api/snapshot", headers=ADM).json()["events"]]
+    assert any("entered Zone" in t for t in texts)

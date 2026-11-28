@@ -20,6 +20,7 @@ from typing import Literal, Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .core import Hub
@@ -140,6 +141,7 @@ async def lifespan(_: FastAPI):
         a.lat, a.lng = r.get("lat"), r.get("lng")
     for r in lights:
         hub.upsert_light(r["id"], r.get("name"), r.get("lat"), r.get("lng"), r.get("radius_m"))
+    hub.events.clear()                       # loading saved units is not news
     task = asyncio.create_task(ticker())
     yield
     task.cancel()
@@ -147,6 +149,18 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(title="Ambulance Priority Server v3", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+
+
+class CachedStatic(StaticFiles):
+    """Fonts and vendored libraries never change under the same URL, so let browsers keep them."""
+    async def get_response(self, path, scope):
+        resp = await super().get_response(path, scope)
+        if resp.status_code == 200:
+            resp.headers["Cache-Control"] = "public, max-age=604800"
+        return resp
+
+
+app.mount("/static", CachedStatic(directory=STATIC_DIR), name="static")
 
 
 # ---------- models ----------
@@ -196,7 +210,7 @@ def health():
 @app.get("/")
 @app.get("/hq")
 def hq_page():
-    return FileResponse(STATIC_DIR / "hq.html")
+    return FileResponse(STATIC_DIR / "hq.html", headers={"Cache-Control": "no-cache"})
 
 
 # ---------- device endpoints ----------
@@ -362,6 +376,7 @@ async def ws_light(ws: WebSocket, light_id: str, key: str = Query("")):
     old = light.ws
     light.ws = ws
     light.last_status = time.monotonic()
+    hub.log("light", f"{light.name or light.id} connected")
     if old is not None:
         try:
             await old.close()
@@ -396,6 +411,8 @@ async def ws_light(ws: WebSocket, light_id: str, key: str = Query("")):
         if light.ws is ws:
             light.ws = None
             light.lamp = None
+            if light.id in hub.lights:
+                hub.log("light", f"{light.name or light.id} went offline")
         await push_hq()
 
 
