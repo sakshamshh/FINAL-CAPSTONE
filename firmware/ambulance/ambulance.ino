@@ -20,15 +20,23 @@
 #include <ArduinoJson.h>
 #include <TinyGPSPlus.h>
 #include <Adafruit_GFX.h>
-#include <Adafruit_ILI9341.h>
 #include "config.h"
+#if TFT_DRIVER == 0
+#include <Adafruit_ILI9341.h>
+#else
+#include <Adafruit_ST7789.h>
+#endif
 
 #define FW_KIND     "ambulance"
 #define FW_BASE_URL SERVER_URL
 #include "fw_update.h"
 
 // ---------- hardware ----------
+#if TFT_DRIVER == 0
 Adafruit_ILI9341 tft(TFT_CS_PIN, TFT_DC_PIN, TFT_RST_PIN);
+#else
+Adafruit_ST7789 tft(TFT_CS_PIN, TFT_DC_PIN, TFT_RST_PIN);
+#endif
 TinyGPSPlus gps;
 #define GPS_SERIAL Serial2
 WiFiMulti wifiMulti;
@@ -347,10 +355,19 @@ void setup() {
   if (strcmp(DEVICE_KEY, "change-me-device-key") == 0) Serial.println("WARNING: DEVICE_KEY is still the default");
   if (strcmp(OTA_PASSWORD, "change-me-ota") == 0) Serial.println("WARNING: OTA_PASSWORD is still the default");
 
+#if TFT_DRIVER == 0
   tft.begin(TFT_SPI_HZ);
+#else
+  tft.init(240, 320);
+  tft.setSPISpeed(TFT_SPI_HZ);
+#endif
   tft.setRotation(TFT_ROTATION);
   {
-    static const uint8_t madctl[4] = {0x48, 0x28, 0x88, 0xE8};   // Adafruit's per-rotation values
+#if TFT_DRIVER == 0
+    static const uint8_t madctl[4] = {0x48, 0x28, 0x88, 0xE8};   // Adafruit ILI9341 per-rotation values
+#else
+    static const uint8_t madctl[4] = {0x00, 0x60, 0xC0, 0xA0};   // Adafruit ST7789 per-rotation values
+#endif
     uint8_t m = madctl[TFT_ROTATION & 3] ^ TFT_MADCTL_XOR;
     tft.sendCommand(0x36, &m, 1);
     tft.invertDisplay(TFT_INVERT);
