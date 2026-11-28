@@ -26,6 +26,7 @@ WebSocketsClient ws;
 
 enum Cmd : uint8_t { CMD_NORMAL, CMD_PRIORITY, CMD_RED, CMD_YELLOW, CMD_GREEN, CMD_OFF };
 enum Lamp : uint8_t { L_OFF, L_RED, L_YELLOW, L_GREEN };
+enum Phase : uint8_t { PH_RED, PH_GREEN, PH_YELLOW };   // types stay above the first function (Arduino auto-prototypes)
 
 volatile uint8_t  g_cmd = CMD_NORMAL;
 volatile uint32_t g_cmdAt = 0;      // millis() of the last server message
@@ -60,7 +61,6 @@ const char* cmdName(uint8_t c) {
 }
 
 // ---------- state machine (loop task) ----------
-enum Phase : uint8_t { PH_RED, PH_GREEN, PH_YELLOW };
 Phase phase = PH_RED;
 uint32_t phaseStart = 0;
 bool wasOverridden = false;

@@ -61,6 +61,14 @@ char g_id[16];                  // "amb-a1b2c3"
 volatile bool g_ota = false;
 volatile bool g_fwBusy = false;      // set while a firmware download is running
 
+// Types used in function signatures live above the first function (Arduino auto-prototypes).
+struct Fld {
+  int16_t x, y, w, h;
+  uint8_t sz;
+  char last[48];
+  uint16_t fg, bg;
+};
+
 struct Lock {
   Lock() { xSemaphoreTake(g_mtx, portMAX_DELAY); }
   ~Lock() { xSemaphoreGive(g_mtx); }
@@ -228,12 +236,6 @@ void netTask(void*) {
 #define C_AMBER 0xC460
 #define C_BLUE  0x0210
 
-struct Fld {
-  int16_t x, y, w, h;
-  uint8_t sz;
-  char last[48];
-  uint16_t fg, bg;
-};
 Fld F_HDR    = {0,   0, 240, 24, 2, "", 0, 0};
 Fld F_BANNER = {0,  28, 240, 56, 3, "", 0, 0};
 Fld F_DETAIL = {0,  84, 240, 28, 2, "", 0, 0};
