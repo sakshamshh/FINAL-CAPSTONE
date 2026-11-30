@@ -256,11 +256,12 @@ dialog .btn{height:36px;padding:0 16px}
   .panel{scroll-behavior:auto}
 }
 
-/* manual controller */
-#ctlDlg{width:min(980px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+/* manual controller: a red / yellow / green remote */
+#ctlDlg{width:min(860px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
 .ctl{display:grid;gap:14px;padding:20px 22px 22px;max-height:calc(100dvh - 26px);overflow:auto}
 .ctlhead{display:flex;align-items:center;gap:12px}
 .ctlhead h3{flex:1}
+.ctlnote{font-size:13px}
 .ctlbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--wash)}
 .ctlbar .lab{font-weight:600;font-size:13px}
 .ctlbar .grow{flex:1}
@@ -269,23 +270,41 @@ dialog .btn{height:36px;padding:0 16px}
 .ctlhold button:first-child{border-left:0}
 .ctlhold button:hover{background:var(--wash)}
 .ctlhold button[aria-checked=true]{background:var(--asphalt);color:#fff}
-.ctlgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
-.ctlcard{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;padding:14px;border:1px solid var(--rule);border-radius:8px;background:var(--plate)}
-.ctlcard[data-off=true]{background:var(--wash)}
-.ctlcard .nm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ctlcard .st{color:var(--kerb);font-size:13px;min-height:2.6em}
-.ctlcard .st b{color:var(--asphalt)}
-.ctlcard .sig{grid-row:1/3;line-height:0}
-.ctlbtns{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
-.cbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:54px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--plate);font-weight:700;font-size:12px}
-.cbtn i{width:16px;height:16px;border-radius:50%;background:var(--lamp-dark);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
-.cbtn[data-m=red] i{background:var(--red)} .cbtn[data-m=yellow] i{background:var(--amber)} .cbtn[data-m=green] i{background:var(--green)}
-.cbtn[data-m=normal] i{background:transparent;box-shadow:inset 0 0 0 2px var(--kerb)}
-.cbtn:hover{background:var(--wash);border-color:#B9C0BC}
-.cbtn[aria-pressed=true]{background:var(--asphalt);border-color:var(--asphalt);color:#fff}
-.cbtn[aria-pressed=true] i{box-shadow:0 0 0 2px var(--asphalt),0 0 0 3px #fff}
-.cbtn[data-m=normal][aria-pressed=true] i{box-shadow:inset 0 0 0 2px #fff}
-.ctlnote{font-size:13px}
+.rcpick{display:flex;flex-wrap:wrap;gap:8px}
+.rcpick button{display:inline-flex;align-items:center;gap:8px;height:36px;padding:0 14px;border:1px solid var(--rule);border-radius:18px;background:var(--plate);font-weight:600;font-size:14px}
+.rcpick button:hover{background:var(--wash)}
+.rcpick button[aria-pressed=true]{background:var(--asphalt);border-color:var(--asphalt);color:#fff}
+.rcpick button i{width:11px;height:11px;border-radius:50%;background:var(--lamp-dark);box-shadow:inset 0 0 0 1px rgba(0,0,0,.18)}
+.rcpick button i[data-l=red]{background:#E5382C} .rcpick button i[data-l=yellow]{background:#F5B800} .rcpick button i[data-l=green]{background:#1FA463}
+.rcpick button[data-off=true]{opacity:.6}
+.rcbody{display:grid;grid-template-columns:auto minmax(0,1fr);gap:22px 34px;align-items:center;justify-items:center;padding:6px 0 2px}
+.rcrig{display:grid;justify-items:center}
+.rchouse{display:grid;gap:14px;padding:20px 22px;background:#20262c;border-radius:30px;border:3px solid #0f1317;box-shadow:inset 0 2px 0 rgba(255,255,255,.07),0 14px 30px -14px rgba(27,32,37,.7)}
+.rcpole{width:16px;height:34px;background:linear-gradient(90deg,#3a434b,#566069 45%,#2c343b);border-radius:0 0 4px 4px}
+.rclamp{position:relative;width:118px;height:118px;border-radius:50%;border:0;padding:0;background:#0f1317;display:grid;place-items:center;touch-action:manipulation}
+.rclamp::before{content:"";position:absolute;inset:7px;border-radius:50%;background:var(--dim);transition:background .15s,box-shadow .15s,transform .08s}
+.rclamp span{position:relative;z-index:1;font-weight:800;font-size:15px;letter-spacing:.02em;color:rgba(255,255,255,.55)}
+.rclamp[data-m=red]{--dim:#4a2623;--on:#FF4A3D;--glow:rgba(255,74,61,.65)}
+.rclamp[data-m=yellow]{--dim:#4d4018;--on:#FFC21A;--glow:rgba(255,194,26,.65)}
+.rclamp[data-m=green]{--dim:#1d4231;--on:#25C27A;--glow:rgba(37,194,122,.6)}
+.rclamp[data-lit=true]::before{background:var(--on);box-shadow:0 0 28px 6px var(--glow),inset 0 -8px 14px rgba(0,0,0,.18),inset 0 6px 10px rgba(255,255,255,.28)}
+.rclamp[data-lit=true] span{color:rgba(0,0,0,.55)}
+.rclamp:hover::before{filter:brightness(1.25)}
+.rclamp:active::before{transform:scale(.95)}
+.rclamp[aria-pressed=true]{outline:3px solid #fff;outline-offset:3px}
+.rclamp[data-wait=true]{animation:rcwait 1s steps(2) infinite}
+@keyframes rcwait{50%{opacity:.55}}
+.rcside{display:grid;gap:12px;justify-items:start;width:100%;max-width:340px}
+.rcname{font-size:24px;font-weight:700;letter-spacing:-.01em;line-height:1.15}
+.rcstate{font-size:16px;color:var(--kerb);min-height:2.9em}
+.rcstate b{color:var(--asphalt)}
+.rcrow{display:flex;gap:10px;width:100%}
+.rcbig{flex:1;height:52px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--plate);font-weight:700;font-size:16px}
+.rcbig:hover{background:var(--wash);border-color:#B9C0BC}
+.rcbig[aria-pressed=true]{background:var(--asphalt);border-color:var(--asphalt);color:#fff}
+.rckeys{font-size:12px;color:var(--kerb)}
+@media (max-width:640px){ .rcbody{grid-template-columns:1fr} .rcside{justify-items:center;text-align:center} .rclamp{width:92px;height:92px} }
+@media (prefers-reduced-motion:reduce){ .rclamp[data-wait=true]{animation:none} }
 </style>
 </head>
 <body>
@@ -374,7 +393,19 @@ dialog .btn{height:36px;padding:0 16px}
       <button class="btn danger" type="button" id="ctlStop" title="Stop all traffic: every light to red">All red</button>
       <button class="btn solid" type="button" id="ctlAuto" title="Hand every light back to the system">All auto</button>
     </div>
-    <div class="ctlgrid" id="ctlGrid"></div>
+    <div class="rcpick" id="rcPick" role="group" aria-label="Which light"></div>
+    <div class="rcbody" id="rcBody">
+      <div class="rcrig">
+        <div class="rchouse" id="rcHouse"></div>
+        <div class="rcpole" aria-hidden="true"></div>
+      </div>
+      <div class="rcside">
+        <div class="rcname" id="rcName"></div>
+        <div class="rcstate" id="rcState" aria-live="polite"></div>
+        <div class="rcrow"><button class="rcbig" type="button" id="rcOff">Switch off</button><button class="rcbig" type="button" id="rcAuto">Auto</button></div>
+        <div class="rckeys">Keys: R red, Y yellow, G green, O off, A auto</div>
+      </div>
+    </div>
     <div class="empty" id="ctlEmpty" hidden><b>No lights yet</b>Add a light from the main page first.</div>
   </div>
 </dialog>
@@ -956,55 +987,80 @@ allSeg.id="allSeg"; $("allSeg").replaceWith(allSeg);
 
 /* ============================================================ light controller */
 var HOLDS=[[0,"Until I release"],[60,"1 min"],[300,"5 min"],[900,"15 min"]], holdS=0;
-var CBTN=[["red","Red"],["yellow","Yellow"],["green","Green"],["off","Off"],["normal","Auto"]];
+var RC_LAMPS=[["red","Red"],["yellow","Yellow"],["green","Green"]], rcSel=null;
 function clockLeft(s){ return Math.floor(s/60)+":"+("0"+(s%60)).slice(-2); }
 function ctlWords(l){
   if(!l.online) return l.connected ? "Connected, waiting for its first report" : "Offline. Your choice applies when it reconnects.";
   if(l.switching_to) return "Yellow now, then "+l.switching_to;
   if(l.override){
-    var w = l.override==="off" ? "Dark" : "Held "+l.override;
+    var w = l.override==="off" ? "Switched off" : "Held "+l.override;
     return w+(l.hold_left_s!=null ? ", "+clockLeft(l.hold_left_s)+" left" : ", until you release it");
   }
   if(l.mode==="priority"){ var a=snap.ambulances.filter(function(x){return x.id===l.amb;})[0]; return "Green for "+(a?(a.name||a.id):"an ambulance"); }
   return "Automatic cycle";
 }
-function ctlSend(id, mode){
-  var name=(snap.lights.filter(function(l){return l.id===id;})[0]||{}).name||id;
+function rcTargets(){ return rcSel==="*" ? snap.lights : snap.lights.filter(function(l){ return l.id===rcSel; }); }
+function rcSend(mode){
+  if(!snap || !rcSel) return;
   var body={mode:mode}; if(mode!=="normal" && holdS) body.hold_s=holdS;
-  act(api("PUT","/api/lights/"+encodeURIComponent(id)+"/override",body),
-      mode==="normal" ? name+" is back on automatic" : name+(mode==="off"?" switched dark":" held "+mode+(holdS?" for "+dur(holdS):"")));
-}
-function createCtlCard(l){
-  var c=el("div","ctlcard"), sg=el("div","sig"), nm=el("div","nm"), st=el("div","st"), bw=el("div","ctlbtns");
-  var right=el("div"); right.appendChild(nm); right.appendChild(st);
-  c.appendChild(sg); c.appendChild(right);
-  CBTN.forEach(function(o){
-    var b=el("button","cbtn"); b.type="button"; b.dataset.m=o[0]; b.appendChild(el("i")); b.appendChild(el("span",null,o[1]));
-    b.addEventListener("click", function(){ ctlSend(c.dataset.key.slice(4), o[0]); });   // key is "ctl:<light id>"
-    bw.appendChild(b);
-  });
-  c.appendChild(bw); c._x={sg:sg,nm:nm,st:st,bw:bw,sig:""};
-  return c;
-}
-function updateCtlCard(c, l){
-  var x=c._x, lamp=l.lamp||"off", sk=lamp+"|"+l.online;
-  if(x.sig!==sk){ x.sig=sk; x.sg.innerHTML=signalSVG(lamp, l.online, 32); }
-  setText(x.nm, l.name||l.id); setText(x.st, ctlWords(l));
-  setAttr(c,"data-off", l.online ? "false":"true");
-  var cur = l.switching_to ? l.switching_to : (l.override||"normal");
-  Array.prototype.forEach.call(x.bw.children, function(b){ setAttr(b,"aria-pressed", b.dataset.m===cur ? "true":"false"); });
+  var hold = mode!=="normal" && holdS ? " for "+dur(holdS) : "";
+  var word = mode==="normal" ? "back on automatic" : mode==="off" ? "switched off" : "held "+mode+hold;
+  if(rcSel==="*") act(api("PUT","/api/override",body), "Every light "+word);
+  else {
+    var name=(snap.lights.filter(function(l){return l.id===rcSel;})[0]||{}).name||rcSel;
+    act(api("PUT","/api/lights/"+encodeURIComponent(rcSel)+"/override",body), name+" "+word);
+  }
 }
 function renderController(){
   if(!$("ctlDlg").open || !snap) return;
   var L=snap.lights;
-  $("ctlEmpty").hidden=L.length>0;
-  reconcile($("ctlGrid"), L, function(l){ return "ctl:"+l.id; }, createCtlCard, updateCtlCard);
+  $("ctlEmpty").hidden=L.length>0; $("rcBody").hidden=!L.length; $("rcPick").hidden=!L.length;
+  if(!L.length) return;
+  if(rcSel!=="*" && !L.some(function(l){return l.id===rcSel;})) rcSel=L[0].id;
+  // chips
+  var chips=L.map(function(l){ return {key:l.id, label:l.name||l.id, lamp:l.online?(l.lamp||"off"):"off", off:!l.online}; });
+  if(L.length>1) chips.push({key:"*", label:"All lights", lamp:"", off:false});
+  reconcile($("rcPick"), chips, function(c){ return "rc:"+c.key; }, function(c){
+    var b=el("button"); b.type="button"; b.appendChild(el("i")); b.appendChild(el("span"));
+    b.addEventListener("click", function(){ rcSel=b.dataset.key.slice(3); renderController(); });
+    return b;
+  }, function(b,c){
+    b.firstChild.dataset.l=c.lamp; b.firstChild.style.display=c.lamp===""?"none":"";
+    setText(b.lastChild,c.label); setAttr(b,"aria-pressed", c.key===rcSel?"true":"false"); setAttr(b,"data-off", c.off?"true":"false");
+  });
+  // the remote
+  var T=rcTargets(), l0=T[0], many=rcSel==="*";
+  var lamp = many ? (T.every(function(l){return (l.lamp||"off")===(T[0].lamp||"off");}) ? (T[0].lamp||"off") : "") : (l0.online ? (l0.lamp||"off") : "off");
+  var cur = many ? (T.every(function(l){return (l.override||"normal")===(T[0].override||"normal");}) ? (T[0].override||"normal") : "mixed")
+                 : (l0.switching_to || l0.override || "normal");
+  var waiting = !many && !!l0.switching_to;
+  if(!$("rcHouse").children.length) RC_LAMPS.forEach(function(o){
+    var b=el("button","rclamp"); b.type="button"; b.dataset.m=o[0]; b.setAttribute("aria-label","Hold "+o[1]); b.appendChild(el("span",null,o[1]));
+    b.addEventListener("click", function(){ rcSend(o[0]); });
+    $("rcHouse").appendChild(b);
+  });
+  Array.prototype.forEach.call($("rcHouse").children, function(b){
+    setAttr(b,"data-lit", b.dataset.m===lamp ? "true":"false");
+    setAttr(b,"aria-pressed", b.dataset.m===cur ? "true":"false");
+    setAttr(b,"data-wait", waiting && b.dataset.m===l0.switching_to ? "true":"false");
+  });
+  setAttr($("rcOff"),"aria-pressed", cur==="off"?"true":"false");
+  setAttr($("rcAuto"),"aria-pressed", cur==="normal"?"true":"false");
+  setText($("rcName"), many ? "All lights" : (l0.name||l0.id));
+  setText($("rcState"), many ? (cur==="mixed" ? "Lights are set differently" : cur==="normal" ? "All on automatic" : "All "+(cur==="off"?"switched off":"held "+cur)) : ctlWords(l0));
   Array.prototype.forEach.call($("ctlHold").children, function(b){ setAttr(b,"aria-checked", Number(b.dataset.s)===holdS ? "true":"false"); });
 }
 HOLDS.forEach(function(h){
   var b=el("button",null,h[1]); b.type="button"; b.dataset.s=h[0]; b.setAttribute("role","radio");
   b.addEventListener("click", function(){ holdS=h[0]; renderController(); });
   $("ctlHold").appendChild(b);
+});
+$("rcOff").addEventListener("click", function(){ rcSend("off"); });
+$("rcAuto").addEventListener("click", function(){ rcSend("normal"); });
+$("ctlDlg").addEventListener("keydown", function(e){
+  if(e.ctrlKey||e.metaKey||e.altKey) return;
+  var m={r:"red",y:"yellow",g:"green",o:"off",a:"normal"}[e.key.toLowerCase()];
+  if(m){ e.preventDefault(); rcSend(m); }
 });
 $("ctlBtn").addEventListener("click", function(){ $("ctlDlg").showModal(); renderController(); });
 $("ctlClose").addEventListener("click", function(){ $("ctlDlg").close(); });
