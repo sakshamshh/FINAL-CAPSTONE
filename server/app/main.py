@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 
 from .core import Hub
 from .firmware import KINDS, FirmwareStore
-from .mapimg import MapLight, MapReq, TileSource, pick_zoom, render as render_map
+from .mapimg import MapLight, MapReq, TileSource, fit_zoom, pick_zoom, render as render_map
 from .nav import downsample, straight_route
 from .providers import Providers
 from .store import Store
@@ -498,7 +498,9 @@ MAP_LOOKAHEAD_M = 2500.0
 
 
 @app.get("/api/nav/{amb_id}/map.jpg", dependencies=[Depends(require_device)])
-async def nav_map(amb_id: str, w: int = Query(240, ge=96, le=320), h: int = Query(208, ge=96, le=320)):
+async def nav_map(amb_id: str, w: int = Query(240, ge=96, le=320), h: int = Query(208, ge=96, le=320),
+                  dz: int = Query(0, ge=-4, le=3), px: int = Query(0, ge=-200, le=200),
+                  py: int = Query(0, ge=-200, le=200), ov: int = Query(0, ge=0, le=1)):
     amb = hub.ambulances.get(amb_id)
     if amb is None or amb.lat is None or amb.lng is None:
         raise HTTPException(404, "no position yet")
@@ -510,10 +512,13 @@ async def nav_map(amb_id: str, w: int = Query(240, ge=96, le=320), h: int = Quer
         if m.route is not None:
             r = m.route
             route_pts = [(amb.lat, amb.lng)]
+            ahead = MAP_LOOKAHEAD_M * (2 ** max(0, -dz)) if not ov else 1e9    # zoomed out: show more of the road
             for i in range(min(m.seg + 1, len(r.pts) - 1), len(r.pts)):
-                if r.cum[i] - m.progress_m > MAP_LOOKAHEAD_M:
+                if r.cum[i] - m.progress_m > ahead:
                     break
                 route_pts.append(r.pts[i])
+            if len(route_pts) > 500:
+                route_pts = downsample(route_pts, 500)
             if len(route_pts) < 2 and r.pts:
                 route_pts.append(r.pts[-1])
             heading = m.heading
@@ -526,7 +531,14 @@ async def nav_map(amb_id: str, w: int = Query(240, ge=96, le=320), h: int = Quer
         if l.placed:
             lights.append(MapLight(l.lat, l.lng, l.lamp or "off", l.radius_m,
                                    hub.command_for(l)["mode"] == "priority"))
-    req = MapReq(amb.lat, amb.lng, heading, pick_zoom(amb.speed_ms * 3.6), w, h, route_pts, lights, dest, kind)
+    zoom = max(12, min(18, pick_zoom(amb.speed_ms * 3.6) + dz))
+    req = MapReq(amb.lat, amb.lng, heading, zoom, w, h, route_pts, lights, dest, kind, pan=(px, py))
+    if ov:                                                 # whole trip: ambulance, route and destination, north up
+        pts = [(amb.lat, amb.lng)] + route_pts + ([dest] if dest else [])
+        if len(pts) < 2:
+            pts.append((amb.lat + 0.0005, amb.lng + 0.0005))
+        req.zoom, (req.lat, req.lng) = fit_zoom(pts, w, h)
+        req.amb, req.overview = (amb.lat, amb.lng), True
     jpg = await asyncio.get_running_loop().run_in_executor(None, render_map, req, tiles)
     return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 

@@ -184,6 +184,10 @@ volatile int g_mapDecode = -1;         // buffer the screen is drawing right now
 volatile uint32_t g_mapLen = 0;
 volatile uint32_t g_mapAt = 0;         // millis() of the last good frame
 
+// What the person asked the map to show (zoom, drag, whole trip). Changed by the screen code, read by the net task.
+struct MapView { int8_t dz; int16_t px, py; bool ov; uint32_t rev; };
+MapView g_view = {0, 0, 0, false, 0};
+
 volatile uint8_t g_actKind = 0;        // 1 patient on board, 2 choose hospital, 3 handed over
 volatile int8_t g_actIdx = 0;
 volatile bool g_actBusy = false;       // a tap is being sent to the server
@@ -266,8 +270,11 @@ bool fetchMap() {
     if (g_mapDecode != 0 && g_mapReady != 0) w = 0;
     else if (g_mapDecode != 1 && g_mapReady != 1) w = 1;
     else return false; }
-  char url[128];
-  snprintf(url, sizeof url, "%s/api/nav/%s/map.jpg?w=240&h=%d", SERVER_URL, g_id, NAV_MAP_H);
+  char url[160];
+  MapView v;
+  { Lock l; v = g_view; }
+  snprintf(url, sizeof url, "%s/api/nav/%s/map.jpg?w=240&h=%d&dz=%d&px=%d&py=%d&ov=%d",
+           SERVER_URL, g_id, NAV_MAP_H, v.dz, v.px, v.py, v.ov ? 1 : 0);
   http.setReuse(true);
   http.setTimeout(4000);
   if (!http.begin(secureClient, url)) return false;
@@ -390,7 +397,7 @@ void netTask(void*) {
     {
       bool want, near; int32_t rev;
       { Lock l; want = g_net.approved && g_net.serverOk && g_net.nav.active && g_net.nav.phase != 1;
-        rev = g_net.nav.mapRev; near = g_net.nearActive; }
+        rev = g_net.nav.mapRev ^ (int32_t)(g_view.rev * 2654435761u); near = g_net.nearActive; }
       if (!want) lastMapRev = -1;
       // fetch right after a position post so the next post is never held up for long
       else if (g_mapBuf[0] && g_mapBuf[1] && rev != lastMapRev && (int32_t)(nextPost - millis()) > 650 &&

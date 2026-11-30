@@ -113,6 +113,83 @@ static void navArrow(uint8_t code, uint16_t bg) {
   }
 }
 
+// ---------- map controls (drawn on top of the map, bottom-right like a phone map) ----------
+#define C_MAPBLUE 0x443E
+#define VIEW_DZ_MIN (-3)
+#define VIEW_DZ_MAX 2
+#define VIEW_PAN_MAX 160
+#define BTN_X 200
+#define BTN_W 36
+#define BTN_H 34
+enum { B_NONE = 0, B_PLUS, B_MINUS, B_OVER, B_HOME };
+static const int16_t BTN_Y[5] = {0, NAV_MAP_Y + 6, NAV_MAP_Y + 44, NAV_MAP_Y + 82, NAV_MAP_Y + NAV_MAP_H - 40};
+static uint32_t g_viewAt = 0;           // last time the person touched the map
+static uint32_t g_btnsKey = 0xFFFFFFFFu;
+static bool g_updating = false;
+
+static bool viewIsDefault() { Lock l; return g_view.dz == 0 && g_view.px == 0 && g_view.py == 0 && !g_view.ov; }
+static void viewChanged() { g_view.rev++; g_viewAt = millis(); g_updating = true; }
+static void viewReset()   { Lock l; g_view.dz = 0; g_view.px = 0; g_view.py = 0; g_view.ov = false; viewChanged(); }
+static void viewZoom(int d) {
+  Lock l;
+  int z = g_view.dz + d;
+  if (z < VIEW_DZ_MIN) z = VIEW_DZ_MIN;
+  if (z > VIEW_DZ_MAX) z = VIEW_DZ_MAX;
+  g_view.ov = false; g_view.dz = (int8_t)z; viewChanged();
+}
+static void viewPan(int dx, int dy) {
+  Lock l;
+  if (g_view.ov) return;
+  int x = g_view.px + dx, y = g_view.py + dy;
+  x = x < -VIEW_PAN_MAX ? -VIEW_PAN_MAX : x > VIEW_PAN_MAX ? VIEW_PAN_MAX : x;
+  y = y < -VIEW_PAN_MAX ? -VIEW_PAN_MAX : y > VIEW_PAN_MAX ? VIEW_PAN_MAX : y;
+  g_view.px = (int16_t)x; g_view.py = (int16_t)y;
+  viewChanged();
+}
+static void viewOverview() { Lock l; g_view.ov = !g_view.ov; if (g_view.ov) { g_view.px = 0; g_view.py = 0; } viewChanged(); }
+
+static int mapBtnAt(int16_t x, int16_t y) {
+  if (x < BTN_X - 4) return B_NONE;
+  for (int b = B_PLUS; b <= B_HOME; b++)
+    if (y >= BTN_Y[b] - 4 && y < BTN_Y[b] + BTN_H + 4) return b;
+  return B_NONE;
+}
+
+static void drawBtn(int b, bool active) {
+  int x = BTN_X, y = BTN_Y[b];
+  uint16_t ink = active ? C_MAPBLUE : 0x4208;
+  tft.fillRect(x, y, BTN_W, BTN_H, 0xC618);                 // soft edge
+  tft.fillRect(x + 1, y + 1, BTN_W - 2, BTN_H - 2, 0xFFFF);
+  int cx = x + BTN_W / 2, cy = y + BTN_H / 2;
+  switch (b) {
+    case B_PLUS:  tft.fillRect(cx - 8, cy - 1, 17, 3, ink); tft.fillRect(cx - 1, cy - 8, 3, 17, ink); break;
+    case B_MINUS: tft.fillRect(cx - 8, cy - 1, 17, 3, ink); break;
+    case B_OVER:                                              // two dots joined by a road: the whole trip
+      tft.drawLine(cx - 8, cy + 7, cx - 1, cy - 1, ink); tft.drawLine(cx - 8, cy + 8, cx - 1, cy, ink);
+      tft.drawLine(cx - 1, cy - 1, cx + 8, cy - 7, ink); tft.drawLine(cx - 1, cy, cx + 8, cy - 6, ink);
+      tft.fillCircle(cx - 8, cy + 8, 3, ink); tft.fillCircle(cx + 8, cy - 8, 3, ink);
+      break;
+    case B_HOME:                                              // target: back to the ambulance
+      tft.drawCircle(cx, cy, 9, ink); tft.drawCircle(cx, cy, 8, ink); tft.fillCircle(cx, cy, 3, ink);
+      tft.fillRect(cx - 1, cy - 13, 3, 5, ink); tft.fillRect(cx - 1, cy + 9, 3, 5, ink);
+      tft.fillRect(cx - 13, cy - 1, 5, 3, ink); tft.fillRect(cx + 9, cy - 1, 5, 3, ink);
+      break;
+  }
+}
+
+static void drawMapButtons(bool force) {
+  bool def = viewIsDefault(); bool ov; { Lock l; ov = g_view.ov; }
+  uint32_t key = (def ? 1u : 0u) | (ov ? 2u : 0u) | (g_updating ? 4u : 0u);
+  if (!force && key == g_btnsKey) return;
+  g_btnsKey = key;
+  drawBtn(B_PLUS, false); drawBtn(B_MINUS, false);
+  drawBtn(B_OVER, ov); drawBtn(B_HOME, !def && !ov);
+  if (g_updating) {                                           // small chip until the new picture arrives
+    tft.fillRect(6, NAV_MAP_Y + 6, 74, 14, 0x2104);
+    tft.setTextSize(1); tft.setTextColor(0xFFFF, 0x2104); tft.setCursor(10, NAV_MAP_Y + 10); tft.print("Updating...");
+  }
+}
+
 // ---------- map picture ----------
 static bool navJpegOut(int16_t x, int16_t y, uint16_t w, uint16_t h, uint16_t* bmp) {
   if (y >= tft.height()) return false;
@@ -138,27 +215,32 @@ static bool navDrawMap() {
   { Lock l; g_mapDecode = -1; }
   if (r != JDR_OK) { Serial.printf("[nav] map decode error %d\n", (int)r); return false; }
   g_mapDrawn = true;
+  g_updating = false;
   return true;
 }
 
-// ---------- tap detection: one event when a finger lifts ----------
-static bool navTap(int16_t& tx, int16_t& ty) {
-  static uint32_t lastPoll = 0, downAt = 0, lastTap = 0;
+// ---------- touch: one event when a finger lifts, either a tap or a drag ----------
+enum Gesture : uint8_t { G_NONE, G_TAP, G_DRAG };
+static Gesture navGesture(int16_t& x, int16_t& y, int16_t& dx, int16_t& dy) {
+  static uint32_t lastPoll = 0, downAt = 0, lastEnd = 0;
   static bool down = false;
-  static int16_t lx = 0, ly = 0;
-  if (millis() - lastPoll < 15) return false;
+  static int16_t sx = 0, sy = 0, lx = 0, ly = 0;
+  if (millis() - lastPoll < 15) return G_NONE;
   lastPoll = millis();
-  int16_t x, y;
-  if (touchRead(x, y)) {
-    if (!down) { down = true; downAt = millis(); }
-    lx = x; ly = y;
-    return false;
+  int16_t tx, ty;
+  if (touchRead(tx, ty)) {
+    if (!down) { down = true; downAt = millis(); sx = tx; sy = ty; }
+    lx = tx; ly = ty;
+    return G_NONE;
   }
-  if (down) {
-    down = false;
-    if (millis() - downAt >= 40 && millis() - lastTap > 300) { lastTap = millis(); tx = lx; ty = ly; return true; }
-  }
-  return false;
+  if (!down) return G_NONE;
+  down = false;
+  if (millis() - downAt < 40 || millis() - lastEnd < 250) return G_NONE;
+  lastEnd = millis();
+  int ddx = lx - sx, ddy = ly - sy;
+  if (abs(ddx) > 12 || abs(ddy) > 12) { x = sx; y = sy; dx = ddx; dy = ddy; return G_DRAG; }
+  x = lx; y = ly; dx = dy = 0;
+  return G_TAP;
 }
 
 // ---------- screens ----------
@@ -177,7 +259,10 @@ static void enterNav() {
   tft.drawFastVLine(150, 267, 53, C_DIM);
   forceField(N_TD); forceField(N_TT); forceField(N_LN); forceField(N_LD); forceField(N_RD); forceField(N_ET);
   g_hudBg = 0; g_arrowKey = 0xFFFF; g_mapDrawn = false; g_btnShown = false; g_btnBusy = false;
+  { Lock l; g_view = {0, 0, 0, false, g_view.rev + 1}; }
+  g_updating = false; g_viewAt = 0;
   navMapPlaceholder("Loading map");
+  drawMapButtons(true);
 }
 
 static void drawNavButton(const NavSnap& N, bool busy) {
@@ -250,6 +335,7 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
 
   // ---- map
   bool fresh = navDrawMap();
+  if (fresh) drawMapButtons(true);
   if (!g_mapDrawn && millis() > 3000 && !g.fix) navMapPlaceholder("Waiting for GPS");
   (void)fresh;
 }
@@ -326,14 +412,29 @@ static void navLoop() {
     navEnter(want, N);
   }
 
-  int16_t tx, ty;
-  bool tap = navTap(tx, ty);
+  int16_t tx = 0, ty = 0, gdx = 0, gdy = 0;
+  Gesture gest = navGesture(tx, ty, gdx, gdy);
+  bool tap = (gest == G_TAP);
   uint32_t failAt = g_actFailAt;
   if (failAt && failAt != g_failShown) g_failShown = failAt;
 
   if (g_ui == UI_NAV) {
-    if (tap && N.haveRoute && N.arrive && ty >= 266 && !g_actBusy) requestAction(N.phase == 0 ? 1 : 3, 0);
+    if (tap) {
+      int b = mapBtnAt(tx, ty);
+      if (ty >= NAV_MAP_Y && ty < NAV_MAP_Y + NAV_MAP_H && b != B_NONE) {
+        if (b == B_PLUS) viewZoom(+1);
+        else if (b == B_MINUS) viewZoom(-1);
+        else if (b == B_OVER) viewOverview();
+        else viewReset();
+      } else if (N.haveRoute && N.arrive && ty >= 266 && !g_actBusy) {
+        requestAction(N.phase == 0 ? 1 : 3, 0);
+      }
+    } else if (gest == G_DRAG && ty >= NAV_MAP_Y && ty < NAV_MAP_Y + NAV_MAP_H && mapBtnAt(tx, ty) == B_NONE) {
+      viewPan(gdx, gdy);                                      // drag the map like a phone: it moves with the finger
+    }
+    if (!viewIsDefault() && millis() - g_viewAt > 20000UL) viewReset();   // never leave the crew looking elsewhere
     updateNav(N, g);
+    drawMapButtons(false);
   } else if (g_ui == UI_CHOOSE) {
     uint32_t sig = chooseSig(N) ^ (g_actBusy ? 0x5A5Au : 0);
     if (tap && !g_actBusy) {

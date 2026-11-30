@@ -208,6 +208,19 @@ def test_full_mission_flow(client):
     assert im.size == (240, 208) and len(r.content) <= 19000 and not im.info.get("progressive")
     assert client.get("/api/nav/amb-1/map.jpg").status_code == 401
 
+    # google-style view controls: zoom, drag, whole-trip overview all give a valid, different picture
+    def pic(q):
+        rr = client.get("/api/nav/amb-1/map.jpg" + q, headers=DEV)
+        assert rr.status_code == 200 and len(rr.content) <= 19000, q
+        assert Image.open(io.BytesIO(rr.content)).size == (240, 208)
+        return rr.content
+    base = pic("")
+    assert pic("?dz=-2") != base and pic("?dz=1") != base
+    assert pic("?px=60&py=-40") != base
+    assert pic("?ov=1") != base
+    assert client.get("/api/nav/amb-1/map.jpg?dz=9", headers=DEV).status_code == 422
+    assert client.get("/api/nav/amb-1/map.jpg?px=999", headers=DEV).status_code == 422
+
     # handed over
     assert client.post("/api/nav/amb-1/complete", headers=DEV).json()["phase"] == "done"
     assert post_loc(client).json().get("nav") is None

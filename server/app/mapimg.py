@@ -21,6 +21,9 @@ UA = "AmbulancePriorityCapstone/1.0 (student project, github.com/sakshamshh/FINA
 MAX_BYTES = 19000
 
 BLUE = (29, 95, 196)
+ROUTE = (66, 133, 244)         # route fill, the familiar map blue
+ROUTE_EDGE = (25, 103, 210)    # route outline
+DOT = (66, 133, 244)
 RED = (214, 50, 43)
 AMBER = (232, 160, 0)
 GREEN = (30, 155, 75)
@@ -119,7 +122,10 @@ class MapReq:
     lights: List[MapLight] = field(default_factory=list)
     dest: Optional[Tuple[float, float]] = None
     dest_kind: str = "patient"   # patient | hospital
-    amb_y: float = 0.70          # where the ambulance sits on the picture, fraction of the height
+    amb_y: float = 0.70          # where the (lat, lng) point sits on the picture, fraction of the height
+    pan: Tuple[int, int] = (0, 0)   # finger drag in picture pixels: the map slides by this much
+    amb: Optional[Tuple[float, float]] = None   # the ambulance marker; None = at (lat, lng)
+    overview: bool = False       # whole trip in view, north up, no ambulance-centred anchor
 
 
 _FONT: dict = {}
@@ -144,7 +150,10 @@ def pick_zoom(speed_kmh: float) -> int:
 
 def render(req: MapReq, tiles: TileSource, max_bytes: int = MAX_BYTES) -> bytes:
     w, h, z = req.w, req.h, req.zoom
-    ax, ay = w / 2.0, req.amb_y * h
+    if req.overview:
+        ax, ay = w / 2.0, h / 2.0
+    else:
+        ax, ay = w / 2.0 + req.pan[0], req.amb_y * h + req.pan[1]
     radius = math.hypot(max(ax, w - ax), max(ay, h - ay))
     S = int(2 * math.ceil(radius) + 8)
     wx, wy = world_px(req.lat, req.lng, z)
@@ -165,11 +174,11 @@ def render(req: MapReq, tiles: TileSource, max_bytes: int = MAX_BYTES) -> bytes:
     d = ImageDraw.Draw(canvas)
     if len(req.route) >= 2:
         line = [to_canvas(a, b) for a, b in req.route]
-        d.line(line, fill=(255, 255, 255), width=11, joint="curve")
-        d.line(line, fill=BLUE, width=7, joint="curve")
+        d.line(line, fill=ROUTE_EDGE, width=11, joint="curve")
+        d.line(line, fill=ROUTE, width=7, joint="curve")
 
     cx = cy = S / 2.0
-    theta = req.heading if req.heading is not None else 0.0
+    theta = 0.0 if req.overview else (req.heading if req.heading is not None else 0.0)
     rot = canvas.rotate(theta, resample=Image.BICUBIC, center=(cx, cy), fillcolor=(236, 236, 232)) if theta else canvas
     left, top = int(round(cx - ax)), int(round(cy - ay))
     pic = rot.crop((left, top, left + w, top + h)).convert("RGBA")
@@ -211,10 +220,23 @@ def render(req: MapReq, tiles: TileSource, max_bytes: int = MAX_BYTES) -> bytes:
             ang = math.atan2(y - ay, x - ax)
             _arrow(dr, ex, ey, ang)
 
-    # the ambulance
-    arrow = [(0, -17), (12, 13), (0, 7), (-12, 13)]
-    dr.polygon([(ax + px, ay + py) for px, py in arrow], fill=BLUE, outline=(255, 255, 255))
-    dr.line([(ax + px, ay + py) for px, py in arrow + [arrow[0]]], fill=(255, 255, 255), width=2)
+    # the ambulance: blue dot with a white ring, soft halo and a cone showing where it is heading
+    mlat, mlng = req.amb if req.amb is not None else (req.lat, req.lng)
+    mx, my = to_pic(mlat, mlng)
+    if -30 < mx < w + 30 and -30 < my < h + 30:
+        mark = Image.new("RGBA", pic.size, (0, 0, 0, 0))
+        md = ImageDraw.Draw(mark)
+        md.ellipse((mx - 20, my - 20, mx + 20, my + 20), fill=DOT + (55,))
+        if req.heading is not None:
+            a = math.radians((req.heading - theta) % 360.0)      # on the picture, up is the map's heading
+            tip = 44
+            wedge = [(mx, my)] + [(mx + tip * math.sin(a + dv), my - tip * math.cos(a + dv))
+                                  for dv in [i * math.radians(5) for i in range(-8, 9)]]
+            md.polygon(wedge, fill=DOT + (95,))
+        pic = Image.alpha_composite(pic, mark)
+        dr = ImageDraw.Draw(pic)
+        dr.ellipse((mx - 11, my - 11, mx + 11, my + 11), fill=(255, 255, 255))
+        dr.ellipse((mx - 8, my - 8, mx + 8, my + 8), fill=DOT)
 
     # scale bar
     for metres in (20, 50, 100, 200, 500, 1000, 2000):
@@ -264,3 +286,16 @@ def _arrow(dr: ImageDraw.ImageDraw, x: float, y: float, ang: float) -> None:
     poly = [(x + px * c - py * s, y + px * s + py * c) for px, py in pts]
     dr.polygon(poly, fill=RED)
     dr.line(poly + [poly[0]], fill=(255, 255, 255), width=2)
+
+
+def fit_zoom(points: List[Tuple[float, float]], w: int, h: int, margin: int = 34, lo: int = 11, hi: int = 18) -> Tuple[int, Tuple[float, float]]:
+    """Highest zoom at which every point fits in w x h (with a margin), and the point to centre on."""
+    lats = [p[0] for p in points]
+    lngs = [p[1] for p in points]
+    clat, clng = (min(lats) + max(lats)) / 2.0, (min(lngs) + max(lngs)) / 2.0
+    for z in range(hi, lo - 1, -1):
+        xs = [world_px(la, ln, z)[0] for la, ln in points]
+        ys = [world_px(la, ln, z)[1] for la, ln in points]
+        if max(xs) - min(xs) <= w - 2 * margin and max(ys) - min(ys) <= h - 2 * margin:
+            return z, (clat, clng)
+    return lo, (clat, clng)
