@@ -1,13 +1,16 @@
-// Ambulance unit - ESP32 + 7Semi L89HA GNSS + 2.8" ILI9341 TFT (touch not used)
+// Ambulance unit - ESP32 + 7Semi L89HA GNSS + 2.8" ST7789/ILI9341 TFT with XPT2046 touch
 //
 // Libraries (Library Manager):
-//   Adafruit GFX Library, Adafruit ILI9341, TinyGPSPlus (Mikal Hart), ArduinoJson v7
+//   Adafruit GFX Library, Adafruit ST7735 and ST7789 Library (or Adafruit ILI9341), TinyGPSPlus (Mikal Hart),
+//   ArduinoJson v7, XPT2046_Touchscreen (Paul Stoffregen)
 // Board: "ESP32 Dev Module".  Settings live in config.h; this file needs no edits.
 //
 // WIRING
 //   GPS L89HA : VCC->3V3  GND->GND  TX->GPIO16  RX->GPIO17
 //   TFT       : VCC->3V3  GND->GND  CS->GPIO5  RESET->GPIO4  DC->GPIO2
-//               SDI(MOSI)->GPIO23  SCK->GPIO18  SDO(MISO)->GPIO19  LED->3V3
+//               SDI(MOSI)->GPIO23  SCK->GPIO18  LED->3V3   (screen VCC may be 3V3 or 5V, see your board)
+//   Touch     : T_CLK->GPIO18 (with SCK)  T_DIN->GPIO23 (with SDI)  T_DO->GPIO19  T_CS->GPIO33  T_IRQ unused
+//               (screen SDO may stay empty: only touch needs the MISO line)
 //
 // What it does: reads GPS, posts the position to the server about once a second and
 // shows the result. The server decides when a light should turn green.
@@ -36,6 +39,9 @@
 Adafruit_ILI9341 tft(TFT_CS_PIN, TFT_DC_PIN, TFT_RST_PIN);
 #else
 Adafruit_ST7789 tft(TFT_CS_PIN, TFT_DC_PIN, TFT_RST_PIN);
+#endif
+#if TOUCH_ENABLED
+#include "touch.h"
 #endif
 TinyGPSPlus gps;
 #define GPS_SERIAL Serial2
@@ -347,6 +353,10 @@ void startOta() {
 // ============================================================
 void setup() {
   Serial.begin(115200);
+#if TOUCH_ENABLED
+  pinMode(TOUCH_CS_PIN, OUTPUT);          // keep the touch chip deselected while the screen starts up
+  digitalWrite(TOUCH_CS_PIN, HIGH);
+#endif
   g_mtx = xSemaphoreCreateMutex();
 
   uint64_t mac = ESP.getEfuseMac();
@@ -377,6 +387,11 @@ void setup() {
   tft.setTextSize(2);
   tft.setCursor(10, 130); tft.print("AMBULANCE UNIT");
   tft.setCursor(10, 160); tft.print(g_id);
+#if TOUCH_ENABLED
+  touchBegin();
+  tft.setTextSize(1); tft.setTextColor(C_DIM, C_BG);
+  tft.setCursor(10, 190); tft.print("Hold the screen now to recalibrate touch");
+#endif
 
   fwInit();
   GPS_SERIAL.setRxBufferSize(1024);
@@ -387,7 +402,13 @@ void setup() {
   WiFi.setAutoReconnect(true);
   xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
 
+#if TOUCH_ENABLED
+  delay(1800);
+  bool forced = TOUCH_RECALIBRATE || ts.touched();     // finger held on the start-up screen
+  if (!g_touchOk || forced) runTouchSetup(!g_touchOk && !forced);
+#else
   delay(800);
+#endif
   drawStatic();
 }
 
@@ -412,6 +433,14 @@ void loop() {
     return;
   }
   if (fwShown) { fwShown = false; drawStatic(); }
+
+#if TOUCH_ENABLED
+  if (touchHeld()) {
+    bool busy;
+    { Lock l; busy = g_net.nearActive; }
+    if (!busy) { runTouchSetup(false); drawStatic(); }       // never while an ambulance is holding a light
+  }
+#endif
 
   static uint32_t lastDraw = 0;
   if (millis() - lastDraw >= 250) {

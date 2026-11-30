@@ -31,13 +31,22 @@ static const WifiCred WIFI_NETWORKS[] = {
 #define GPS_BAUD     9600   // L89HA default
 
 // ---- Display ----
-// 0 = portrait, pins at the bottom.  If the screen is upside down use 2.
+// 0 = portrait, pins at the bottom.  2 = flipped 180 degrees (currently flipped).
 // Screen settings: run the tftcal calibrator sketch and paste its 4 lines here.
 #define TFT_DRIVER     1         // 0 = ILI9341, 1 = ST7789 (needs library "Adafruit ST7735 and ST7789 Library")
-#define TFT_ROTATION   0
+#define TFT_ROTATION   2
 #define TFT_MADCTL_XOR 0x00      // 0x08 swaps red/blue, 0x40 mirrors left-right, 0x80 mirrors up-down
 #define TFT_INVERT     0         // 1 = inverted colours
 #define TFT_SPI_HZ     10000000UL
+
+// ---- Touch (XPT2046 on the same SPI wires as the screen) ----
+// Wiring: T_CLK to the same pin as SCK (D18), T_DIN to SDI (D23), T_DO to D19, T_CS to D33. T_IRQ is not used.
+#define TOUCH_ENABLED     1       // 0 = ignore the touch panel completely
+#define TOUCH_CS_PIN      33
+#define TOUCH_RECALIBRATE 0       // 1 = run calibration again at next boot (put back to 0 afterwards)
+#define TOUCH_HOLD_CAL_MS 4000UL  // hold a finger on the main screen this long to recalibrate
+#define TOUCH_AUTO_WAIT_MS 30000UL // unattended first boot: give up if nobody taps within this time
+#define TOUCH_MAX_ERR_PX  18      // reject a calibration whose worst error is bigger than this
 
 // ---- Behaviour ----
 #define GPS_MAX_AGE_MS     3000   // a fix older than this counts as lost
