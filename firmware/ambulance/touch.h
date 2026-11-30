@@ -3,7 +3,7 @@
 //  Touch panel (XPT2046, on the display's SPI bus) + automatic calibration
 //  Library: "XPT2046_Touchscreen" by Paul Stoffregen (Library Manager)
 //
-//  Calibration runs by itself on the first boot only. After that it is stored in the
+//  Calibration is 9 taps on a 3 x 3 grid and runs by itself on the first boot only. After that it is stored in the
 //  chip's memory and survives reboots, power cuts and Wi-Fi updates. It runs again only if you
 //    - hold a finger on the screen for 1.5 s while "AMBULANCE UNIT" is showing at boot, or
 //    - set TOUCH_RECALIBRATE to 1 in config.h for one boot, or
@@ -229,19 +229,20 @@ static void touchTitle(const char* l1, const char* l2) {
   tft.setCursor(10, 86);  tft.print(l2);
 }
 
-// Five taps: four corners and the middle. Returns false if nobody answered or it never got accurate.
+// Nine taps on a 3 x 3 grid (corners, edges, middle). Returns false if nobody answered or it never got accurate.
 static bool touchCalibrate(bool unattended) {
-  const int W = tft.width(), H = tft.height(), M = 28;
-  const int tx[5] = {M, W - M, W - M, M, W / 2};
-  const int ty[5] = {M, M, H - M, H - M, H / 2};
+  const int W = tft.width(), H = tft.height(), M = 24;
+  const int gx[3] = {M, W / 2, W - M}, gy[3] = {M, H / 2, H - M};
+  int tx[9], ty[9];
+  for (int j = 0; j < 3; j++) for (int i = 0; i < 3; i++) { tx[j * 3 + i] = gx[i]; ty[j * 3 + i] = gy[j]; }
   for (int attempt = 0; attempt < 3; attempt++) {
-    double rx[5], ry[5];
+    double rx[9], ry[9];
     tft.fillScreen(0x0000);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 9; i++) {
       bool got = false;
       for (int tries = 0; tries < 4 && !got; tries++) {
         char step[24];
-        snprintf(step, sizeof step, "Step %d of 5", i + 1);
+        snprintf(step, sizeof step, "Step %d of 9", i + 1);
         touchTitle("TOUCH SETUP", tries ? "Press a little firmer and hold" : "Press and hold the white cross");
         tft.setTextSize(1); tft.setTextColor(0x8410, 0x0000); tft.setCursor(10, 100); tft.print(step);
         touchCross(tx[i], ty[i], 0xFFFF);
@@ -263,7 +264,7 @@ static bool touchCalibrate(bool unattended) {
     }
     TouchCal c;
     float err = 0;
-    if (touchFit(rx, ry, tx, ty, 5, c, err) && err <= TOUCH_MAX_ERR_PX) {
+    if (touchFit(rx, ry, tx, ty, 9, c, err) && err <= TOUCH_MAX_ERR_PX) {
       c.sig = TOUCH_SIG; c.magic = TOUCH_MAGIC;
       g_cal = c; g_touchOk = true;
       Serial.printf("[touch] calibrated, worst error %.1f px\n", err);

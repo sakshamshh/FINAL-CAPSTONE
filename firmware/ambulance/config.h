@@ -50,7 +50,7 @@ static const WifiCred WIFI_NETWORKS[] = {
 // Optional fixed calibration, used only if the chip's memory has none. Copy the six numbers from the
 // "[touch] cal ..." line in the serial monitor:  #define TOUCH_DEFAULT_CAL { a, b, c, d, e, f }
 #define TOUCH_AUTO_WAIT_MS 30000UL // unattended first boot: give up if nobody taps within this time
-#define TOUCH_MAX_ERR_PX  18      // reject a calibration whose worst error is bigger than this
+#define TOUCH_MAX_ERR_PX  10      // reject a calibration whose worst error is bigger than this (pixels)
 
 // ---- Navigation screen (needs the touch panel) ----
 // Layout on the 240x320 screen: top bar 0-57 (turn arrow, distance, street), map picture, bottom bar from 266.

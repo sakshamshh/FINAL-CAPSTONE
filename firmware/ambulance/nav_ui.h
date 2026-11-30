@@ -350,7 +350,7 @@ static void drawChoose(const NavSnap& N) {
     centerText("nearby...", 156, 2, C_DIM, C_BG);
   } else if (N.hs == 2) {
     centerText("No hospitals found", 100, 2, C_TEXT, C_BG);
-    centerText("Check the internet", 126, 1, C_DIM, C_BG);
+    centerText("Server could not look them up", 126, 1, C_DIM, C_BG);
     tft.fillRect(20, 170, 200, 54, C_NAVBG);
     centerText("TRY AGAIN", 188, 2, 0xFFFF, C_NAVBG);
   } else {
