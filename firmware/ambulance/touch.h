@@ -3,12 +3,12 @@
 //  Touch panel (XPT2046, on the display's SPI bus) + automatic calibration
 //  Library: "XPT2046_Touchscreen" by Paul Stoffregen (Library Manager)
 //
-//  Calibration runs by itself on the first boot, and again if you
-//    - hold a finger on the screen while "AMBULANCE UNIT" is showing at boot, or
-//    - hold a finger on the main screen for 4 seconds, or
-//    - set TOUCH_RECALIBRATE to 1 in config.h for one boot.
-//  The result is stored in the chip's memory and survives reboots and Wi-Fi updates.
-//  It is tied to the screen rotation, so changing TFT_ROTATION re-runs it.
+//  Calibration runs by itself on the first boot only. After that it is stored in the
+//  chip's memory and survives reboots, power cuts and Wi-Fi updates. It runs again only if you
+//    - hold a finger on the screen for 1.5 s while "AMBULANCE UNIT" is showing at boot, or
+//    - set TOUCH_RECALIBRATE to 1 in config.h for one boot, or
+//    - change TFT_ROTATION / TFT_MADCTL_XOR (the calibration belongs to one orientation).
+//  Holding the main screen can also be switched on with TOUCH_HOLD_RECAL (off by default).
 // ============================================================
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
@@ -30,22 +30,48 @@ TouchCal g_cal;
 bool g_touchOk = false;       // a valid calibration is loaded
 
 // ---------- loading / saving ----------
+static void touchPrintCal(const char* how) {
+  Serial.printf("[touch] cal %s: a=%.5f b=%.5f c=%.2f d=%.5f e=%.5f f=%.2f\n",
+                how, g_cal.a, g_cal.b, g_cal.c, g_cal.d, g_cal.e, g_cal.f);
+}
+
 void touchBegin() {
   ts.begin();
   Preferences p;
   TouchCal c;
-  p.begin("touch", true);
-  size_t n = p.getBytes("cal", &c, sizeof c);
-  p.end();
-  if (n == sizeof c && c.magic == TOUCH_MAGIC && c.sig == TOUCH_SIG) { g_cal = c; g_touchOk = true; }
-  Serial.printf("[touch] calibration %s\n", g_touchOk ? "loaded" : "missing, will run setup");
+  memset(&c, 0, sizeof c);
+  if (p.begin("touch", true)) {
+    size_t n = p.getBytes("cal", &c, sizeof c);
+    p.end();
+    if (n == sizeof c && c.magic == TOUCH_MAGIC && c.sig == TOUCH_SIG) { g_cal = c; g_touchOk = true; }
+  }
+  const char* how = "loaded from memory";
+#ifdef TOUCH_DEFAULT_CAL
+  if (!g_touchOk) {
+    const float d[6] = TOUCH_DEFAULT_CAL;
+    g_cal.a = d[0]; g_cal.b = d[1]; g_cal.c = d[2]; g_cal.d = d[3]; g_cal.e = d[4]; g_cal.f = d[5];
+    g_cal.sig = TOUCH_SIG; g_cal.magic = TOUCH_MAGIC;
+    g_touchOk = true; how = "built-in default";
+  }
+#endif
+  if (g_touchOk) touchPrintCal(how);
+  else Serial.println("[touch] no calibration stored, will run setup");
 }
 
-void touchSave() {
+// Writes the calibration and reads it straight back, so the log says whether it really stuck.
+bool touchSave() {
   Preferences p;
-  p.begin("touch", false);
-  p.putBytes("cal", &g_cal, sizeof g_cal);
-  p.end();
+  bool ok = false;
+  if (p.begin("touch", false)) {
+    size_t w = p.putBytes("cal", &g_cal, sizeof g_cal);
+    TouchCal back;
+    memset(&back, 0, sizeof back);
+    size_t r = p.getBytes("cal", &back, sizeof back);
+    p.end();
+    ok = (w == sizeof g_cal && r == sizeof back && memcmp(&back, &g_cal, sizeof back) == 0);
+  }
+  Serial.printf("[touch] save %s\n", ok ? "verified (kept across reboots)" : "FAILED (works until power-off only)");
+  return ok;
 }
 
 // ---------- reading ----------
@@ -64,8 +90,24 @@ bool touchRead(int16_t& x, int16_t& y) {
   return true;
 }
 
-// True once a finger has been held down for TOUCH_HOLD_CAL_MS. Only works once calibrated,
-// so a loose touch wire can never trap the unit in setup screens.
+// True when a finger stays on the start-up screen for needMs within windowMs. Only used once
+// calibrated, so a loose touch wire can never trap the unit in setup screens.
+bool touchBootHold(uint32_t windowMs, uint32_t needMs) {
+  uint32_t t0 = millis(), downSince = 0;
+  while (millis() - t0 < windowMs) {
+    pollGps();
+    if (ts.touched()) {
+      if (!downSince) downSince = millis();
+      if (millis() - downSince >= needMs) return true;
+    } else {
+      downSince = 0;
+    }
+    delay(20);
+  }
+  return false;
+}
+
+// True once a finger has been held down for TOUCH_HOLD_CAL_MS. Only works once calibrated.
 bool touchHeld() {
   static uint32_t downSince = 0, lastPoll = 0;
   if (!g_touchOk || millis() - lastPoll < 40) return false;
@@ -224,8 +266,9 @@ static bool touchCalibrate(bool unattended) {
     if (touchFit(rx, ry, tx, ty, 5, c, err) && err <= TOUCH_MAX_ERR_PX) {
       c.sig = TOUCH_SIG; c.magic = TOUCH_MAGIC;
       g_cal = c; g_touchOk = true;
-      touchSave();
       Serial.printf("[touch] calibrated, worst error %.1f px\n", err);
+      touchPrintCal("new");
+      touchSave();
       char l[32];
       snprintf(l, sizeof l, "Worst error %.0f px", err);
       tft.fillScreen(0x0000);

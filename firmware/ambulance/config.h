@@ -44,7 +44,11 @@ static const WifiCred WIFI_NETWORKS[] = {
 #define TOUCH_ENABLED     1       // 0 = ignore the touch panel completely
 #define TOUCH_CS_PIN      33
 #define TOUCH_RECALIBRATE 0       // 1 = run calibration again at next boot (put back to 0 afterwards)
-#define TOUCH_HOLD_CAL_MS 4000UL  // hold a finger on the main screen this long to recalibrate
+#define TOUCH_BOOT_RECAL  1       // hold a finger on the start-up screen for 1.5 s to recalibrate
+#define TOUCH_HOLD_RECAL  0       // 1 = also recalibrate by holding the main screen (0 = a stray press can never wipe it)
+#define TOUCH_HOLD_CAL_MS 4000UL  // how long that hold takes, only used when TOUCH_HOLD_RECAL is 1
+// Optional fixed calibration, used only if the chip's memory has none. Copy the six numbers from the
+// "[touch] cal ..." line in the serial monitor:  #define TOUCH_DEFAULT_CAL { a, b, c, d, e, f }
 #define TOUCH_AUTO_WAIT_MS 30000UL // unattended first boot: give up if nobody taps within this time
 #define TOUCH_MAX_ERR_PX  18      // reject a calibration whose worst error is bigger than this
 

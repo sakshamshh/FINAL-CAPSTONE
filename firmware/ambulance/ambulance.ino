@@ -390,7 +390,7 @@ void setup() {
 #if TOUCH_ENABLED
   touchBegin();
   tft.setTextSize(1); tft.setTextColor(C_DIM, C_BG);
-  tft.setCursor(10, 190); tft.print("Hold the screen now to recalibrate touch");
+  if (TOUCH_BOOT_RECAL && g_touchOk) { tft.setCursor(10, 190); tft.print("Hold the screen now to recalibrate touch"); }
 #endif
 
   fwInit();
@@ -403,8 +403,10 @@ void setup() {
   xTaskCreatePinnedToCore(netTask, "net", 12288, nullptr, 1, nullptr, 0);
 
 #if TOUCH_ENABLED
-  delay(1800);
-  bool forced = TOUCH_RECALIBRATE || ts.touched();     // finger held on the start-up screen
+  // Already calibrated: only a deliberate 1.5 s press on this screen (or TOUCH_RECALIBRATE) redoes it.
+  bool forced = TOUCH_RECALIBRATE;
+  if (g_touchOk && !forced && TOUCH_BOOT_RECAL) forced = touchBootHold(2500UL, 1500UL);
+  else if (g_touchOk && !forced) delay(1800);
   if (!g_touchOk || forced) runTouchSetup(!g_touchOk && !forced);
 #else
   delay(800);
@@ -434,7 +436,7 @@ void loop() {
   }
   if (fwShown) { fwShown = false; drawStatic(); }
 
-#if TOUCH_ENABLED
+#if TOUCH_ENABLED && TOUCH_HOLD_RECAL
   if (touchHeld()) {
     bool busy;
     { Lock l; busy = g_net.nearActive; }
