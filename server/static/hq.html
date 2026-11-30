@@ -255,6 +255,37 @@ dialog .btn{height:36px;padding:0 16px}
   *,*:before,*:after{animation:none !important;transition:none !important}
   .panel{scroll-behavior:auto}
 }
+
+/* manual controller */
+#ctlDlg{width:min(980px,calc(100vw - 24px));max-height:calc(100dvh - 24px)}
+.ctl{display:grid;gap:14px;padding:20px 22px 22px;max-height:calc(100dvh - 26px);overflow:auto}
+.ctlhead{display:flex;align-items:center;gap:12px}
+.ctlhead h3{flex:1}
+.ctlbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px 18px;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--wash)}
+.ctlbar .lab{font-weight:600;font-size:13px}
+.ctlbar .grow{flex:1}
+.ctlhold{display:inline-grid;grid-auto-flow:column;border:1px solid var(--rule);border-radius:var(--radius);overflow:hidden;background:var(--plate)}
+.ctlhold button{height:32px;padding:0 12px;border:0;border-left:1px solid var(--rule);background:transparent;font-weight:600;font-size:13px}
+.ctlhold button:first-child{border-left:0}
+.ctlhold button:hover{background:var(--wash)}
+.ctlhold button[aria-checked=true]{background:var(--asphalt);color:#fff}
+.ctlgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
+.ctlcard{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 14px;padding:14px;border:1px solid var(--rule);border-radius:8px;background:var(--plate)}
+.ctlcard[data-off=true]{background:var(--wash)}
+.ctlcard .nm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ctlcard .st{color:var(--kerb);font-size:13px;min-height:2.6em}
+.ctlcard .st b{color:var(--asphalt)}
+.ctlcard .sig{grid-row:1/3;line-height:0}
+.ctlbtns{grid-column:1/-1;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.cbtn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;height:54px;border:1px solid var(--rule);border-radius:var(--radius);background:var(--plate);font-weight:700;font-size:12px}
+.cbtn i{width:16px;height:16px;border-radius:50%;background:var(--lamp-dark);box-shadow:inset 0 0 0 1px rgba(0,0,0,.12)}
+.cbtn[data-m=red] i{background:var(--red)} .cbtn[data-m=yellow] i{background:var(--amber)} .cbtn[data-m=green] i{background:var(--green)}
+.cbtn[data-m=normal] i{background:transparent;box-shadow:inset 0 0 0 2px var(--kerb)}
+.cbtn:hover{background:var(--wash);border-color:#B9C0BC}
+.cbtn[aria-pressed=true]{background:var(--asphalt);border-color:var(--asphalt);color:#fff}
+.cbtn[aria-pressed=true] i{box-shadow:0 0 0 2px var(--asphalt),0 0 0 3px #fff}
+.cbtn[data-m=normal][aria-pressed=true] i{box-shadow:inset 0 0 0 2px #fff}
+.ctlnote{font-size:13px}
 </style>
 </head>
 <body>
@@ -266,6 +297,7 @@ dialog .btn{height:36px;padding:0 16px}
     </div>
     <div class="grow"></div>
     <div class="conn" id="conn" data-s="wait" role="status"><i></i><span id="connText">Connecting</span></div>
+    <button class="btn solid" id="ctlBtn" title="Hold lights red, yellow or green by hand">Light controller</button>
     <button class="iconbtn" id="keyBtn" title="Change admin key" aria-label="Change admin key"></button>
   </header>
 
@@ -328,6 +360,23 @@ dialog .btn{height:36px;padding:0 16px}
     <div class="err" id="keyErr" role="alert"></div>
     <div class="acts"><button class="btn solid" type="submit">Open dashboard</button></div>
   </form>
+</dialog>
+
+<dialog id="ctlDlg" aria-labelledby="ctlTitle">
+  <div class="ctl">
+    <div class="ctlhead"><h3 id="ctlTitle">Light controller</h3><button class="btn" type="button" id="ctlClose">Close</button></div>
+    <p class="ctlnote">Press a colour to hold that light by hand. A held light ignores ambulance priority until you press Auto. Green to red always passes through yellow for 4 seconds.</p>
+    <div class="ctlbar">
+      <span class="lab">Hold for</span>
+      <div class="ctlhold" id="ctlHold" role="radiogroup" aria-label="How long to hold"></div>
+      <span class="grow"></span>
+      <span class="lab">Every light</span>
+      <button class="btn danger" type="button" id="ctlStop" title="Stop all traffic: every light to red">All red</button>
+      <button class="btn solid" type="button" id="ctlAuto" title="Hand every light back to the system">All auto</button>
+    </div>
+    <div class="ctlgrid" id="ctlGrid"></div>
+    <div class="empty" id="ctlEmpty" hidden><b>No lights yet</b>Add a light from the main page first.</div>
+  </div>
 </dialog>
 
 <dialog id="addDlg">
@@ -895,7 +944,7 @@ function renderPanel(){
   reconcile($("sosList"), sosItems, function(a){ return "mis:"+a.id; }, createMis, updateMis);
   reconcile($("ambList"), snap.ambulances, function(a){ return "amb:"+a.id; }, createAmb, updateAmb);
   reconcile($("lightList"), snap.lights, function(l){ return "light:"+l.id; }, createLight, updateLight);
-  renderFeed(); renderFirmware(); renderHud();
+  renderFeed(); renderFirmware(); renderHud(); renderController();
   var modes=snap.lights.map(function(l){return l.override||"normal";});
   markSeg($("allSeg"), modes.length && modes.every(function(m){return m===modes[0];}) ? modes[0] : "");
 }
@@ -904,6 +953,69 @@ var allSeg=makeSeg(function(m){
   if(m==="normal") go(); else confirmDlg("Hold every light "+(m==="off"?"dark":m)+"?","Ambulance priority is paused on all lights until you choose Auto.","Hold all lights").then(function(ok){ if(ok) go(); });
 });
 allSeg.id="allSeg"; $("allSeg").replaceWith(allSeg);
+
+/* ============================================================ light controller */
+var HOLDS=[[0,"Until I release"],[60,"1 min"],[300,"5 min"],[900,"15 min"]], holdS=0;
+var CBTN=[["red","Red"],["yellow","Yellow"],["green","Green"],["off","Off"],["normal","Auto"]];
+function clockLeft(s){ return Math.floor(s/60)+":"+("0"+(s%60)).slice(-2); }
+function ctlWords(l){
+  if(!l.online) return l.connected ? "Connected, waiting for its first report" : "Offline. Your choice applies when it reconnects.";
+  if(l.switching_to) return "Yellow now, then "+l.switching_to;
+  if(l.override){
+    var w = l.override==="off" ? "Dark" : "Held "+l.override;
+    return w+(l.hold_left_s!=null ? ", "+clockLeft(l.hold_left_s)+" left" : ", until you release it");
+  }
+  if(l.mode==="priority"){ var a=snap.ambulances.filter(function(x){return x.id===l.amb;})[0]; return "Green for "+(a?(a.name||a.id):"an ambulance"); }
+  return "Automatic cycle";
+}
+function ctlSend(id, mode){
+  var name=(snap.lights.filter(function(l){return l.id===id;})[0]||{}).name||id;
+  var body={mode:mode}; if(mode!=="normal" && holdS) body.hold_s=holdS;
+  act(api("PUT","/api/lights/"+encodeURIComponent(id)+"/override",body),
+      mode==="normal" ? name+" is back on automatic" : name+(mode==="off"?" switched dark":" held "+mode+(holdS?" for "+dur(holdS):"")));
+}
+function createCtlCard(l){
+  var c=el("div","ctlcard"), sg=el("div","sig"), nm=el("div","nm"), st=el("div","st"), bw=el("div","ctlbtns");
+  var right=el("div"); right.appendChild(nm); right.appendChild(st);
+  c.appendChild(sg); c.appendChild(right);
+  CBTN.forEach(function(o){
+    var b=el("button","cbtn"); b.type="button"; b.dataset.m=o[0]; b.appendChild(el("i")); b.appendChild(el("span",null,o[1]));
+    b.addEventListener("click", function(){ ctlSend(c.dataset.key.slice(4), o[0]); });   // key is "ctl:<light id>"
+    bw.appendChild(b);
+  });
+  c.appendChild(bw); c._x={sg:sg,nm:nm,st:st,bw:bw,sig:""};
+  return c;
+}
+function updateCtlCard(c, l){
+  var x=c._x, lamp=l.lamp||"off", sk=lamp+"|"+l.online;
+  if(x.sig!==sk){ x.sig=sk; x.sg.innerHTML=signalSVG(lamp, l.online, 32); }
+  setText(x.nm, l.name||l.id); setText(x.st, ctlWords(l));
+  setAttr(c,"data-off", l.online ? "false":"true");
+  var cur = l.switching_to ? l.switching_to : (l.override||"normal");
+  Array.prototype.forEach.call(x.bw.children, function(b){ setAttr(b,"aria-pressed", b.dataset.m===cur ? "true":"false"); });
+}
+function renderController(){
+  if(!$("ctlDlg").open || !snap) return;
+  var L=snap.lights;
+  $("ctlEmpty").hidden=L.length>0;
+  reconcile($("ctlGrid"), L, function(l){ return "ctl:"+l.id; }, createCtlCard, updateCtlCard);
+  Array.prototype.forEach.call($("ctlHold").children, function(b){ setAttr(b,"aria-checked", Number(b.dataset.s)===holdS ? "true":"false"); });
+}
+HOLDS.forEach(function(h){
+  var b=el("button",null,h[1]); b.type="button"; b.dataset.s=h[0]; b.setAttribute("role","radio");
+  b.addEventListener("click", function(){ holdS=h[0]; renderController(); });
+  $("ctlHold").appendChild(b);
+});
+$("ctlBtn").addEventListener("click", function(){ $("ctlDlg").showModal(); renderController(); });
+$("ctlClose").addEventListener("click", function(){ $("ctlDlg").close(); });
+$("ctlStop").addEventListener("click", function(){
+  confirmDlg("Turn every light red?","All traffic stops. A green light turns yellow for 4 seconds first. Ambulance priority is paused until you press All auto.","All red").then(function(ok){
+    if(!ok) return;
+    var body={mode:"red"}; if(holdS) body.hold_s=holdS;
+    act(api("PUT","/api/override",body), "Every light is going red");
+  });
+});
+$("ctlAuto").addEventListener("click", function(){ act(api("PUT","/api/override",{mode:"normal"}), "All lights back on automatic"); });
 
 /* ============================================================ emergencies */
 function missionWords(m){

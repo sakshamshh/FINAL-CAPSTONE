@@ -270,6 +270,7 @@ class PickIn(BaseModel):
 
 class OverrideIn(BaseModel):
     mode: Literal["normal", "red", "yellow", "green", "off"]
+    hold_s: Optional[int] = Field(None, ge=5, le=3600)      # manual hold ends by itself after this long
 
 
 # ---------- public ----------
@@ -387,7 +388,7 @@ async def delete_light(light_id: str):
 
 @app.put("/api/lights/{light_id}/override", dependencies=[Depends(require_admin)])
 async def override_light(light_id: str, body: OverrideIn):
-    if hub.set_override(light_id, body.mode) is None:
+    if hub.set_override(light_id, body.mode, body.hold_s) is None:
         raise HTTPException(404, "unknown light")
     await push_changed()
     return {"id": light_id, "mode": body.mode}
@@ -395,7 +396,7 @@ async def override_light(light_id: str, body: OverrideIn):
 
 @app.put("/api/override", dependencies=[Depends(require_admin)])
 async def override_all(body: OverrideIn):
-    hub.set_override_all(body.mode)
+    hub.set_override_all(body.mode, body.hold_s)
     await push_changed()
     return {"mode": body.mode}
 

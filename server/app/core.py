@@ -12,6 +12,7 @@ from .nav import Missions
 
 STALE_S = 10.0            # ambulance with no post for this long is released
 LIGHT_STALE_S = 20.0      # light with no status for this long is shown offline
+YELLOW_CLEAR_S = 4.0      # manual green -> red always passes through yellow for this long
 OVERRIDE_MODES = {"normal", "red", "yellow", "green", "off"}
 
 
@@ -50,6 +51,8 @@ class Light:
     fw: str = ""
     last_status: Optional[float] = None     # monotonic
     last_cmd: Optional[Dict[str, Any]] = None
+    hold_until: Optional[float] = None      # monotonic; the manual hold ends by itself at this time
+    pending: Optional[tuple] = None         # (mode, monotonic time): the step after the yellow clearance
 
     @property
     def placed(self) -> bool:
@@ -191,18 +194,41 @@ class Hub:
             self.log("light", f"{gone.name or gone.id} removed")
         return gone is not None
 
-    def set_override(self, light_id: str, mode: str) -> Optional[Light]:
+    def _apply_override(self, light: Light, mode: str, hold_s: Optional[int], now: float) -> None:
+        light.pending = None
+        if mode == "normal":
+            light.override = None
+            light.hold_until = None
+            return
+        light.hold_until = None if not hold_s else now + hold_s
+        shown = light.lamp if light.ws is not None else None
+        if mode == "red" and (shown == "green" or (light.override is None and self.command_for(light)["mode"] == "priority")):
+            light.override = "yellow"                      # never drop straight from green to red
+            light.pending = ("red", now + YELLOW_CLEAR_S)
+        else:
+            light.override = mode
+
+    def set_override(self, light_id: str, mode: str, hold_s: Optional[int] = None,
+                     now: Optional[float] = None) -> Optional[Light]:
         light = self.lights.get(light_id)
         if light is None:
             return None
-        light.override = None if mode == "normal" else mode
-        self.log("override", f"HQ set {light.name or light.id} to " + ("automatic" if mode == "normal" else mode))
+        now = time.monotonic() if now is None else now
+        self._apply_override(light, mode, hold_s, now)
+        what = "automatic" if mode == "normal" else mode
+        if mode != "normal" and hold_s:
+            what += f" for {hold_s // 60} min" if hold_s % 60 == 0 else f" for {hold_s} s"
+        self.log("override", f"HQ set {light.name or light.id} to {what}")
         return light
 
-    def set_override_all(self, mode: str) -> None:
+    def set_override_all(self, mode: str, hold_s: Optional[int] = None, now: Optional[float] = None) -> None:
+        now = time.monotonic() if now is None else now
         for light in self.lights.values():
-            light.override = None if mode == "normal" else mode
-        self.log("override", "HQ set all lights to " + ("automatic" if mode == "normal" else mode))
+            self._apply_override(light, mode, hold_s, now)
+        what = "automatic" if mode == "normal" else mode
+        if mode != "normal" and hold_s:
+            what += f" for {hold_s // 60} min" if hold_s % 60 == 0 else f" for {hold_s} s"
+        self.log("override", f"HQ set all lights to {what}")
 
     # ---------- decisions ----------
     def active_ambulances(self, light_id: str) -> List[tuple]:
@@ -249,6 +275,17 @@ class Hub:
         """Release ambulances that stopped reporting. True if anything changed."""
         now = time.monotonic() if now is None else now
         changed = False
+        for light in self.lights.values():
+            if light.pending and now >= light.pending[1]:
+                light.override = light.pending[0]
+                light.pending = None
+                changed = True
+            if light.hold_until is not None and now >= light.hold_until:
+                light.override = None
+                light.pending = None
+                light.hold_until = None
+                self.log("override", f"Manual hold on {light.name or light.id} ended, back on automatic")
+                changed = True
         for amb_id, amb in self.ambulances.items():
             # staleness is measured from the last ACCEPTED fix, so a unit that keeps
             # posting "no fix" cannot hold a light green
@@ -286,6 +323,8 @@ class Hub:
                 "placed": l.placed, "online": l.ws is not None and age is not None and age <= LIGHT_STALE_S,
                 "connected": l.ws is not None, "lamp": l.lamp, "reported_mode": l.reported_mode,
                 "rssi": l.rssi, "fw": l.fw, "override": l.override, "mode": cmd["mode"], "src": cmd["src"],
+                "hold_left_s": None if l.hold_until is None else max(0, int(l.hold_until - now + 0.999)),
+                "switching_to": l.pending[0] if l.pending else None,
                 "amb": cmd.get("amb"), "dist_m": cmd.get("dist_m"),
             })
         return {"ambulances": ambs, "lights": lights, "events": list(self.events)[::-1][:40],
