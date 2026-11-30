@@ -807,8 +807,8 @@ function updateAmb(r, a){
     else if(a.online && !gpsNow && a.pos_src==="manual") note="No GPS fix. Position pinned by HQ. Lights only react to real GPS.";
     else if(bad) note = a.reason ? (REASON[a.reason]||a.reason) : "No GPS fix yet";
     if(a.online && !gpsNow && !a.fix){
-      if(a.wifi_state==="no_key" && !snap.wifi_locate) note += (note?" ":"")+"Wi-Fi positioning is off: set GEOLOCATION_API_KEY on the server.";
-      else if(a.wifi_state==="not_found" && a.pos_src!=="wifi") note += (note?" ":"")+"Wi-Fi networks here are not in the location database.";
+      if(a.wifi_state==="off" && !snap.wifi_locate) note += (note?" ":"")+"Wi-Fi positioning is turned off on the server.";
+      else if(a.wifi_state==="not_found" && a.pos_src!=="wifi") note += (note?" ":"")+"The Wi-Fi networks here are not in the location database. Pin the position by hand if you need the map.";
     }
     x.warn.hidden=!note; if(note) setText(x.warn.lastChild, note);
     var dd=x.figs.querySelectorAll("dd");

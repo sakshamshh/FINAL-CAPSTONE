@@ -42,7 +42,7 @@ class Ambulance:
     pos_acc: Optional[float] = None         # metres, when known
     pos_ts: float = 0.0                     # monotonic time lat/lng was last set
     wifi_fix: Any = None                    # (lat, lng, acc_m, ts)
-    wifi_state: str = ""                    # "", no_key, no_aps, not_found, error, ok
+    wifi_state: str = ""                    # "", off, no_aps, not_found, error, ok
     manual: Any = None                      # (lat, lng, ts), cleared when GPS takes over
 
 

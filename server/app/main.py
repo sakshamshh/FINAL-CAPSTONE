@@ -363,7 +363,7 @@ async def location(body: LocationIn):
     if body.aps and not res["nav_ok"] and wifi_on and not hub._gps_fresh(amb, now_m):
         kick_wifi(body.id, [a.model_dump() for a in body.aps])
     elif body.aps and not wifi_on:
-        amb.wifi_state = "no_key"
+        amb.wifi_state = "off"
     res["wifi_ok"] = wifi_on
     res["nav"] = hub.missions.device_view(body.id, now_m)
     await push_changed()

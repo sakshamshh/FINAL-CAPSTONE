@@ -27,9 +27,11 @@ OVERPASS = [u.strip() for u in os.getenv(
 OVERPASS_TIMEOUT_S = 22.0
 CACHE_TTL_S = 6 * 3600
 
-# Wi-Fi positioning (Google Geolocation API). Set GEOLOCATION_API_KEY on Render; without it the feature is off.
+# Wi-Fi positioning. Default is beaconDB (community database, no account, no key). Any service that speaks the
+# same /v1/geolocate JSON works: set GEOLOCATION_URL (and GEOLOCATION_API_KEY if that service wants one).
+# Set GEOLOCATION_URL=off to turn the feature off.
+GEO_URL = os.getenv("GEOLOCATION_URL", "https://api.beacondb.net/v1/geolocate").strip()
 GEO_KEY = os.getenv("GEOLOCATION_API_KEY", "").strip()
-GEO_URL = os.getenv("GEOLOCATION_URL", "https://www.googleapis.com/geolocation/v1/geolocate")
 WIFI_CACHE_S = 120.0          # same set of networks: reuse the answer
 WIFI_FAIL_CACHE_S = 12.0      # a failed lookup is retried after this long
 WIFI_MAX_ACC_M = 3000.0       # an answer vaguer than this is useless for navigation
@@ -68,7 +70,7 @@ class Providers:
     # ---- where is this unit, from the Wi-Fi networks it can hear (used only when GPS has no fix)
     @property
     def wifi_enabled(self) -> bool:
-        return bool(GEO_KEY)
+        return bool(GEO_URL) and GEO_URL.lower() != "off"
 
     @staticmethod
     def clean_aps(aps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -89,9 +91,9 @@ class Providers:
         return out
 
     async def wifi_locate(self, aps: List[Dict[str, Any]]) -> Tuple[Optional[Tuple[float, float, float]], str]:
-        """Returns ((lat, lng, accuracy_m) or None, state). state: ok, no_key, no_aps, not_found, error."""
-        if not GEO_KEY:
-            return None, "no_key"
+        """Returns ((lat, lng, accuracy_m) or None, state). state: ok, off, no_aps, not_found, error."""
+        if not self.wifi_enabled:
+            return None, "off"
         good = self.clean_aps(aps)
         if len(good) < 2:
             return None, "no_aps"
@@ -105,8 +107,8 @@ class Providers:
                                       **({"channel": a["c"]} if isinstance(a.get("c"), int) and 1 <= a["c"] <= 196 else {})}
                                      for a in good]}
         try:
-            r = await self.client.post(GEO_URL, params={"key": GEO_KEY}, json=body, timeout=6.0)
-            if r.status_code == 404:                      # Google does not know these networks
+            r = await self.client.post(GEO_URL, params=({"key": GEO_KEY} if GEO_KEY else None), json=body, timeout=6.0)
+            if r.status_code == 404:                      # the database does not know these networks
                 self._wifi_cache[sig] = (now, None, "not_found")
                 return None, "not_found"
             r.raise_for_status()

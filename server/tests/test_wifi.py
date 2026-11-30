@@ -42,12 +42,13 @@ def test_clean_aps_drops_hotspots_duplicates_and_junk():
 
 
 def test_wifi_locate_ok_and_cached(monkeypatch):
-    monkeypatch.setattr(P, "GEO_KEY", "k")
+    monkeypatch.setattr(P, "GEO_URL", "https://geo.example/v1/geolocate")
+    monkeypatch.setattr(P, "GEO_KEY", "")
     calls = []
 
     def handler(req: httpx.Request):
         calls.append(json.loads(req.content))
-        assert req.url.params["key"] == "k"
+        assert "key" not in req.url.params                       # beaconDB needs no key
         return httpx.Response(200, json={"location": {"lat": LAT, "lng": LNG}, "accuracy": 42.0})
 
     p = make_providers(handler)
@@ -59,14 +60,31 @@ def test_wifi_locate_ok_and_cached(monkeypatch):
 
 
 def test_wifi_locate_failure_states(monkeypatch):
-    monkeypatch.setattr(P, "GEO_KEY", "k")
+    monkeypatch.setattr(P, "GEO_URL", "https://geo.example/v1/geolocate")
     assert asyncio.run(make_providers(lambda r: httpx.Response(404, json={})).wifi_locate(APS)) == (None, "not_found")
     assert asyncio.run(make_providers(lambda r: httpx.Response(500)).wifi_locate(APS)) == (None, "error")
     vague = lambda r: httpx.Response(200, json={"location": {"lat": LAT, "lng": LNG}, "accuracy": 90000})
     assert asyncio.run(make_providers(vague).wifi_locate(APS)) == (None, "not_found")
     assert asyncio.run(make_providers(lambda r: httpx.Response(200)).wifi_locate(APS[:1])) == (None, "no_aps")
-    monkeypatch.setattr(P, "GEO_KEY", "")
-    assert asyncio.run(make_providers(lambda r: httpx.Response(200)).wifi_locate(APS)) == (None, "no_key")
+    monkeypatch.setattr(P, "GEO_URL", "off")
+    assert asyncio.run(make_providers(lambda r: httpx.Response(200)).wifi_locate(APS)) == (None, "off")
+
+
+def test_default_provider_is_beacondb_without_a_key():
+    assert "beacondb" in P.GEO_URL and P.GEO_KEY == ""
+    assert P.Providers(client=httpx.AsyncClient()).wifi_enabled is True
+
+
+def test_optional_key_is_sent_when_set(monkeypatch):
+    monkeypatch.setattr(P, "GEO_URL", "https://geo.example/v1/geolocate")
+    monkeypatch.setattr(P, "GEO_KEY", "abc")
+    seen = {}
+
+    def handler(req):
+        seen["key"] = req.url.params.get("key")
+        return httpx.Response(200, json={"location": {"lat": LAT, "lng": LNG}, "accuracy": 30})
+    asyncio.run(make_providers(handler).wifi_locate(APS))
+    assert seen["key"] == "abc"
 
 
 # ---------- hub: who wins ----------
