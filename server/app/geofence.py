@@ -28,6 +28,8 @@ COURSE_MIN_SPEED_MS = 1.0  # GPS course is noise below this speed
 MIN_MOVE_M = 4.0           # movement needed before a derived course is trusted
 MAX_SPEED_MS = 70.0        # ~250 km/h; faster implied jumps are GPS glitches
 MIN_JUMP_DT_S = 0.5
+NAV_MIN_SATS = 3         # navigation tolerates a weaker fix than a light trigger does
+NAV_MAX_HDOP = 15.0
 MAX_HDOP = 6.0
 MIN_SATS = 4
 
@@ -99,16 +101,16 @@ class Track:
     reject_reason: str = ""
 
 
-def reject_reason(fix: Fix, last: Optional[Fix]) -> str:
+def reject_reason(fix: Fix, last: Optional[Fix], min_sats: int = MIN_SATS, max_hdop: float = MAX_HDOP) -> str:
     if not fix.valid:
         return "no_fix"
     if not (-90 <= fix.lat <= 90 and -180 <= fix.lng <= 180):
         return "out_of_range"
     if abs(fix.lat) < 1e-6 and abs(fix.lng) < 1e-6:
         return "null_island"
-    if fix.sats is not None and fix.sats < MIN_SATS:
+    if fix.sats is not None and fix.sats < min_sats:
         return "few_sats"
-    if fix.hdop is not None and fix.hdop > MAX_HDOP:
+    if fix.hdop is not None and fix.hdop > max_hdop:
         return "high_hdop"
     if last is not None:
         dt = fix.ts - last.ts

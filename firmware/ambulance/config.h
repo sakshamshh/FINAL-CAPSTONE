@@ -62,4 +62,7 @@ static const WifiCred WIFI_NETWORKS[] = {
 #define GPS_MAX_AGE_MS     3000   // a fix older than this counts as lost
 #define HTTP_TIMEOUT_MS    6000
 #define REBOOT_AFTER_MS    600000UL   // reboot if the server was unreachable this long
+#define GPS_HOLD_MS        15000  // after losing the fix keep showing the last position this long (underpass, trees)
+#define GPS_AUTOBAUD       1      // if no valid sentences for 4 s, try other baud rates and remember the one that works
+#define GPS_STATUS_LOG_MS  5000   // one [gps] status line on the serial monitor this often
 #define GPS_ECHO_NMEA      0      // 1 = copy raw GPS sentences to the serial monitor

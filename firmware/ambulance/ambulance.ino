@@ -26,6 +26,7 @@
 #include <ArduinoOTA.h>
 #include <ArduinoJson.h>
 #include <TinyGPSPlus.h>
+#include <Preferences.h>
 #include <Adafruit_GFX.h>
 #include <TJpg_Decoder.h>
 #include "config.h"
@@ -55,12 +56,19 @@ WiFiMulti wifiMulti;
 // ---------- shared state (loop task <-> network task) ----------
 struct GpsSnap {
   bool fix = false;
+  bool hold = false;                 // fix just lost: lat/lng are the last good position
   double lat = 0, lng = 0;
   float speedKmh = 0, course = 0, hdop = 99.9f;
   bool courseValid = false;
-  int sats = 0;
+  int sats = 0;                      // used in the fix
+  int satsView = 0;                  // heard in the sky (GSV)
+  int satsStrong = 0;                // heard with a usable signal (25 dB-Hz or more)
+  uint8_t why = 0;                   // GW_* reason for having no fix
+  uint32_t fixAgeS = 0xFFFFFFFFu;    // seconds since the last good fix
+  uint32_t baud = 0;
   uint32_t bytes = 0;
 };
+enum GpsWhy : uint8_t { GW_OK = 0, GW_NODATA, GW_GARBAGE, GW_NOSATS, GW_WEAK, GW_ACQUIRE, GW_LOST, GW_STOPPED };
 struct HospRow { char name[30]; uint32_t m; uint32_t s; };
 struct NavSnap {
   bool active = false;
@@ -118,27 +126,168 @@ struct Lock {
 // ============================================================
 //  GPS (loop task)
 // ============================================================
+// Satellites heard in the sky: a tiny GSV reader, because TinyGPSPlus only reports the ones used in the fix.
+struct SatSeen { char talker; uint8_t prn; uint8_t snr; uint32_t seen; };
+SatSeen g_satTab[48];
+char g_nmea[120];
+uint8_t g_nmeaLen = 0;
+uint32_t g_gpsBaud = 0;
+const uint32_t GPS_BAUD_LIST[] = {9600, 115200, 38400, 57600, 19200, 4800};
+
+static int hexVal(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+static void satNote(char talker, int prn, int snr) {
+  int slot = -1; uint32_t oldest = 0xFFFFFFFFu;
+  for (int i = 0; i < 48; i++) {
+    if (g_satTab[i].talker == talker && g_satTab[i].prn == prn) { slot = i; break; }
+    if (g_satTab[i].seen < oldest) { oldest = g_satTab[i].seen; slot = i; }
+  }
+  g_satTab[slot].talker = talker; g_satTab[slot].prn = (uint8_t)prn;
+  g_satTab[slot].snr = (uint8_t)snr; g_satTab[slot].seen = millis();
+}
+
+static void nmeaTap(char c) {
+  if (c == '$') g_nmeaLen = 0;
+  if (c == '\n' || c == '\r') {
+    if (g_nmeaLen > 12) {
+      g_nmea[g_nmeaLen] = 0;
+      char* star = strchr(g_nmea, '*');
+      if (g_nmea[0] == '$' && g_nmea[1] == 'G' && !strncmp(g_nmea + 3, "GSV", 3) && star && star[1] && star[2]) {
+        uint8_t x = 0;
+        for (char* p = g_nmea + 1; p < star; p++) x ^= (uint8_t)*p;
+        if (hexVal(star[1]) >= 0 && hexVal(star[2]) >= 0 && x == (uint8_t)(hexVal(star[1]) * 16 + hexVal(star[2]))) {
+          char talker = g_nmea[2];
+          char* f[24]; int n = 0;
+          f[n++] = g_nmea;
+          for (char* p = g_nmea; *p && n < 24; p++) if (*p == ',' || *p == '*') { *p = 0; f[n++] = p + 1; }
+          for (int i = 4; i + 3 < n; i += 4) {
+            int prn = atoi(f[i]);
+            if (prn > 0) satNote(talker, prn, *f[i + 3] ? atoi(f[i + 3]) : 0);
+          }
+        }
+      }
+    }
+    g_nmeaLen = 0;
+    return;
+  }
+  if (g_nmeaLen < sizeof(g_nmea) - 1) g_nmea[g_nmeaLen++] = c; else g_nmeaLen = 0;
+}
+
+static void satCount(int& view, int& strong) {
+  view = strong = 0;
+  uint32_t now = millis();
+  for (int i = 0; i < 48; i++) {
+    if (!g_satTab[i].seen || now - g_satTab[i].seen > 6000) continue;
+    view++;
+    if (g_satTab[i].snr >= 25) strong++;
+  }
+}
+
+uint32_t gpsSavedBaud() {
+  Preferences p; p.begin("gps", true);
+  uint32_t b = p.getUInt("baud", GPS_BAUD);
+  p.end();
+  return b ? b : GPS_BAUD;
+}
+
+void gpsStart() {
+  g_gpsBaud = gpsSavedBaud();
+  GPS_SERIAL.setRxBufferSize(1024);
+  GPS_SERIAL.begin(g_gpsBaud, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
+}
+
+// Why there is no fix, in plain words that fit the screen (20 characters at text size 2).
+void gpsWhyText(const GpsSnap& g, char* out, size_t n) {
+  switch (g.why) {
+    case GW_NODATA:  snprintf(out, n, "No data: wires/power"); break;
+    case GW_GARBAGE: snprintf(out, n, "Scan baud %lu", (unsigned long)g.baud); break;
+    case GW_STOPPED: snprintf(out, n, "GPS stopped talking"); break;
+    case GW_NOSATS:  snprintf(out, n, "No sats: go outside"); break;
+    case GW_WEAK:    snprintf(out, n, "Weak %d/%d need sky", g.satsStrong, g.satsView); break;
+    case GW_ACQUIRE: snprintf(out, n, "Locking %d/%d sats", g.satsStrong, g.satsView); break;
+    case GW_LOST:    snprintf(out, n, "Lost %lus, holding", (unsigned long)g.fixAgeS); break;
+    default:         snprintf(out, n, "Sats:%d", g.sats); break;
+  }
+}
+
 void pollGps() {
   while (GPS_SERIAL.available()) {
     char c = (char)GPS_SERIAL.read();
     gps.encode(c);
+    nmeaTap(c);
 #if GPS_ECHO_NMEA
     Serial.write(c);
 #endif
   }
-  static uint32_t lastPublish = 0;
+
+  // Valid sentences stopped arriving: the module is on another baud rate (or was reset). Try the others.
+  static uint32_t lastPassed = 0, lastPassedMs = 0, lastValidMs = 0, rotIdx = 0;
+  static bool rotated = false;
+  uint32_t passed = gps.passedChecksum();
+  static uint32_t lastCall = 0;
+  if (lastPassedMs == 0 || millis() - lastCall > 1500) lastPassedMs = millis();   // loop was busy (setup, touch calibration): give the GPS a fresh window
+  lastCall = millis();
+  if (passed != lastPassed) {
+    lastPassed = passed; lastPassedMs = millis(); lastValidMs = millis();
+    if (rotated) {                                   // a rotation just found it: remember for next boot
+      rotated = false;
+      Preferences p; p.begin("gps", false); p.putUInt("baud", g_gpsBaud); p.end();
+      Serial.printf("[gps] locked on %lu baud, saved\n", (unsigned long)g_gpsBaud);
+    }
+  }
+#if GPS_AUTOBAUD
+  if (millis() > 4000 && millis() - lastPassedMs > 4000) {
+    uint32_t next;
+    do { next = GPS_BAUD_LIST[rotIdx++ % (sizeof GPS_BAUD_LIST / sizeof GPS_BAUD_LIST[0])]; } while (next == g_gpsBaud);
+    g_gpsBaud = next;
+    GPS_SERIAL.end();
+    GPS_SERIAL.setRxBufferSize(1024);
+    GPS_SERIAL.begin(g_gpsBaud, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
+    lastPassedMs = millis();
+    rotated = true;
+    Serial.printf("[gps] no valid data, trying %lu baud\n", (unsigned long)g_gpsBaud);
+  }
+#endif
+
+  static uint32_t lastPublish = 0, lastFixMs = 0, lastLog = 0;
   if (millis() - lastPublish < 200) return;
   lastPublish = millis();
 
   GpsSnap s;
-  s.fix = gps.location.isValid() && gps.location.age() < GPS_MAX_AGE_MS;
+  bool fresh = gps.location.isValid() && gps.location.age() < GPS_MAX_AGE_MS;
+  uint32_t now = millis();
+  if (fresh) lastFixMs = now;
+  s.fix = fresh;
+  s.hold = !fresh && lastFixMs != 0 && now - lastFixMs < GPS_HOLD_MS;
   if (gps.location.isValid()) { s.lat = gps.location.lat(); s.lng = gps.location.lng(); }
+  s.fixAgeS = lastFixMs ? (now - lastFixMs) / 1000 : 0xFFFFFFFFu;
   s.speedKmh = gps.speed.isValid() ? (float)gps.speed.kmph() : 0;
   s.courseValid = gps.course.isValid() && gps.course.age() < GPS_MAX_AGE_MS;
   s.course = s.courseValid ? (float)gps.course.deg() : 0;
   s.sats = gps.satellites.isValid() ? (int)gps.satellites.value() : 0;
   s.hdop = gps.hdop.isValid() ? (float)gps.hdop.hdop() : 99.9f;
   s.bytes = gps.charsProcessed();
+  s.baud = g_gpsBaud;
+  satCount(s.satsView, s.satsStrong);
+  if (!s.fix) {
+    if (s.hold)                           s.why = GW_LOST;
+    else if (s.bytes == 0)                s.why = GW_NODATA;
+    else if (passed == 0)                 s.why = GW_GARBAGE;
+    else if (now - lastValidMs > 3000)    s.why = GW_STOPPED;
+    else if (s.satsView == 0)             s.why = GW_NOSATS;
+    else if (s.satsStrong < 3)            s.why = GW_WEAK;
+    else                                  s.why = GW_ACQUIRE;
+  }
+  if (now - lastLog >= GPS_STATUS_LOG_MS) {
+    lastLog = now;
+    Serial.printf("[gps] baud=%lu bytes=%lu ok=%lu bad=%lu fix=%d used=%d view=%d strong=%d hdop=%.1f why=%u\n",
+                  (unsigned long)s.baud, (unsigned long)s.bytes, (unsigned long)passed, (unsigned long)gps.failedChecksum(),
+                  s.fix, s.sats, s.satsView, s.satsStrong, s.hdop, (unsigned)s.why);
+  }
   Lock l;
   g_gps = s;
 }
@@ -514,8 +663,10 @@ void drawScreen() {
   else if (n.authFail)       { big = "BAD KEY";     strcpy(detail, "Check DEVICE_KEY"); bg = C_RED; }
   else if (!n.serverOk)      { big = "NO SERVER";   snprintf(detail, sizeof detail, "Retrying (%lu)", (unsigned long)n.failCount); bg = C_RED; }
   else if (!n.approved)      { big = "PENDING";     strcpy(detail, "Waiting for HQ");   bg = C_AMBER; }
-  else if (millis() > 8000 && g.bytes == 0) { big = "NO GPS DATA"; strcpy(detail, "Check TX/RX wires"); bg = C_RED; }
-  else if (!g.fix)           { big = "NO GPS FIX";  snprintf(detail, sizeof detail, "Sats:%d - need sky", g.sats); bg = C_AMBER; }
+  else if (!g.fix && g.hold) { big = "GPS WEAK";    gpsWhyText(g, detail, sizeof detail); bg = C_AMBER; }
+  else if (millis() > 8000 && !g.fix && (g.why == GW_NODATA || g.why == GW_GARBAGE || g.why == GW_STOPPED))
+                             { big = "NO GPS DATA"; gpsWhyText(g, detail, sizeof detail); bg = C_RED; }
+  else if (!g.fix)           { big = "NO GPS FIX";  gpsWhyText(g, detail, sizeof detail); bg = C_AMBER; }
   else if (n.nearActive)     { big = "PRIORITY";    strcpy(detail, "Light turning green"); bg = C_GREEN; }
   else                       { big = "READY";       strcpy(detail, "Tracking OK");       bg = C_BLUE; }
 
@@ -542,7 +693,7 @@ void drawScreen() {
     drawFld(F_LNG, "LNG --", C_DIM, C_BG);
   }
   snprintf(buf, sizeof buf, "SPD %.1f km/h", g.speedKmh);        drawFld(F_SPD, buf, g.fix ? C_TEXT : C_DIM, C_BG);
-  snprintf(buf, sizeof buf, "SAT %d  HDOP %.1f", g.sats, g.hdop); drawFld(F_SAT, buf, C_TEXT, C_BG);
+  snprintf(buf, sizeof buf, "SAT %d/%d HDOP %.1f", g.sats, g.satsView, g.hdop); drawFld(F_SAT, buf, C_TEXT, C_BG);
   snprintf(buf, sizeof buf, "ok %lu  fail %lu  %s", (unsigned long)n.okCount, (unsigned long)n.failCount,
            n.wifi ? WiFi.localIP().toString().c_str() : "no ip");
   drawFld(F_FOOT, buf, C_DIM, C_BG);
@@ -626,8 +777,7 @@ void setup() {
 #endif
 
   fwInit();
-  GPS_SERIAL.setRxBufferSize(1024);
-  GPS_SERIAL.begin(GPS_BAUD, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
+  gpsStart();
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);

@@ -306,7 +306,7 @@ async def location(body: LocationIn):
         persist(store.save_ambulance, amb_row(amb))
     now_m = time.monotonic()
     mission = hub.missions.by_amb.get(body.id)
-    if mission is not None and res["accepted"]:
+    if mission is not None and res["nav_ok"]:
         hub.missions.track(body.id, now_m)
         kick_route(mission)
     res["nav"] = hub.missions.device_view(body.id, now_m)

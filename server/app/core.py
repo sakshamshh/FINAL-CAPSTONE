@@ -7,7 +7,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
-from .geofence import Eval, Fix, Geofence, LightRef
+from .geofence import NAV_MAX_HDOP, NAV_MIN_SATS, Eval, Fix, Geofence, LightRef, reject_reason
 from .nav import Missions
 
 STALE_S = 10.0            # ambulance with no post for this long is released
@@ -34,6 +34,7 @@ class Ambulance:
     last_good: Optional[float] = None       # monotonic, last post with an accepted fix
     last_persist: float = 0.0
     fw: str = ""
+    last_nav: Any = None                    # last Fix good enough for navigation (weaker than a light trigger)
 
 
 @dataclass
@@ -131,6 +132,7 @@ class Hub:
         amb.fw = fw
 
         accepted = False
+        nav_ok = False                      # position usable for navigation and the map
         reason = ""
         if not amb.approved:
             reason = "pending_approval"
@@ -144,9 +146,15 @@ class Hub:
             tr = self.geo.track(amb_id)
             if result is None:
                 reason = tr.reject_reason
-                # a bad fix must not hold a light green forever; STALE_S will release it
+                # a bad fix must not hold a light green forever; STALE_S will release it.
+                # A weak one (3 satellites, poor HDOP) still moves the map dot and navigation, never a light.
+                if reason in ("few_sats", "high_hdop") and not reject_reason(f, amb.last_nav, NAV_MIN_SATS, NAV_MAX_HDOP):
+                    nav_ok = True
+                    amb.last_nav = f
             else:
                 accepted = True
+                nav_ok = True
+                amb.last_nav = f
                 amb.last_good = now
                 self.evals[amb_id] = {e.light_id: e for e in result}
                 amb.speed_ms = tr.speed_ms
@@ -158,9 +166,9 @@ class Hub:
                     self.log("zone", f"{self._amb_label(amb_id)} passed {self._light_label(lid)}: back to normal")
         amb.reject_reason = reason
         # map position: pending units always, approved units only when the fix was accepted
-        if fix and (accepted or not amb.approved) and not (abs(lat) < 1e-6 and abs(lng) < 1e-6):
+        if fix and (nav_ok or not amb.approved) and not (abs(lat) < 1e-6 and abs(lng) < 1e-6):
             amb.lat, amb.lng = lat, lng
-        return {"approved": amb.approved, "accepted": accepted, "reason": reason,
+        return {"approved": amb.approved, "accepted": accepted, "nav_ok": nav_ok, "reason": reason,
                 "nearest": self.nearest(amb_id)}
 
     def nearest(self, amb_id: str) -> Optional[Dict[str, Any]]:

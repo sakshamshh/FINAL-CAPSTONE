@@ -294,7 +294,11 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
     if (N.approx)  { bg = C_AMBER; strcpy(small, "Straight line, no roads"); }
     if (N.off)     { bg = C_AMBER; strcpy(small, "Off route, finding a way"); }
   }
-  if (!g.fix)    { bg = C_AMBER; strcpy(small, "No GPS fix, searching"); }
+  if (!g.fix) {
+    bg = C_AMBER;
+    char why[28]; gpsWhyText(g, why, sizeof why);
+    snprintf(small, sizeof small, g.hold ? "GPS weak: %s" : "No GPS: %s", why);
+  }
   if (failRecent){ bg = C_RED;   strcpy(small, "No answer. Tap again."); }
 
   if (bg != g_hudBg) { g_hudBg = bg; g_arrowKey = 0xFFFF; forceField(N_TD); forceField(N_TT); }
