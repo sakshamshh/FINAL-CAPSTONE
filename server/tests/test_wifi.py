@@ -70,6 +70,21 @@ def test_wifi_locate_failure_states(monkeypatch):
     assert asyncio.run(make_providers(lambda r: httpx.Response(200)).wifi_locate(APS)) == (None, "off")
 
 
+def test_ip_or_area_guess_is_never_used_as_a_position(monkeypatch):
+    monkeypatch.setattr(P, "GEO_URL", "https://geo.example/v1/geolocate")
+    guess = lambda r: httpx.Response(200, json={"location": {"lat": 45.5, "lng": -122.6}, "accuracy": 20000, "fallback": "ipf"})
+    assert asyncio.run(make_providers(guess).wifi_locate(APS)) == (None, "not_found")
+    tight_guess = lambda r: httpx.Response(200, json={"location": {"lat": 45.5, "lng": -122.6}, "accuracy": 100, "fallback": "ipf"})
+    assert asyncio.run(make_providers(tight_guess).wifi_locate(APS)) == (None, "not_found")
+
+
+def test_requests_identify_the_client():
+    seen = {}
+    c = P.Providers()
+    seen["ua"] = c.client.headers.get("user-agent")
+    assert "AmbulancePriorityCapstone" in seen["ua"]
+
+
 def test_default_provider_is_beacondb_without_a_key():
     assert "beacondb" in P.GEO_URL and P.GEO_KEY == ""
     assert P.Providers(client=httpx.AsyncClient()).wifi_enabled is True

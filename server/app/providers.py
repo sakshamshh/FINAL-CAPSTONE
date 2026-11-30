@@ -114,6 +114,9 @@ class Providers:
             r.raise_for_status()
             d = r.json()
             loc = d.get("location") or {}
+            if d.get("fallback"):                         # service guessed from the server's IP or a cell area: that is Render's location, not the ambulance's
+                self._wifi_cache[sig] = (now, None, "not_found")
+                return None, "not_found"
             lat, lng, acc = float(loc["lat"]), float(loc["lng"]), float(d.get("accuracy", 150.0))
             if not (-90 <= lat <= 90 and -180 <= lng <= 180) or acc > WIFI_MAX_ACC_M:
                 self._wifi_cache[sig] = (now, None, "not_found")
