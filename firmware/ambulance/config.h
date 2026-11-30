@@ -52,6 +52,12 @@ static const WifiCred WIFI_NETWORKS[] = {
 #define TOUCH_AUTO_WAIT_MS 30000UL // unattended first boot: give up if nobody taps within this time
 #define TOUCH_MAX_ERR_PX  18      // reject a calibration whose worst error is bigger than this
 
+// ---- Navigation screen (needs the touch panel) ----
+// Layout on the 240x320 screen: top bar 0-57 (turn arrow, distance, street), map picture, bottom bar from 266.
+#define NAV_MAP_Y       58      // top of the map picture
+#define NAV_MAP_H       208     // height of the map picture (58 + 208 = 266)
+#define JPEG_SWAP_BYTES 0       // 1 only if the map shows wrong, noisy colours
+
 // ---- Behaviour ----
 #define GPS_MAX_AGE_MS     3000   // a fix older than this counts as lost
 #define HTTP_TIMEOUT_MS    6000

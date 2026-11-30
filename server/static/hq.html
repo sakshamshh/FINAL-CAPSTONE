@@ -67,6 +67,7 @@ button{cursor:pointer}
 .leaflet-control-attribution a{color:var(--kerb) !important}
 
 .hud{position:absolute;left:16px;top:14px;z-index:600;display:flex;gap:10px;pointer-events:none}
+.hud{max-width:calc(100% - 70px)}
 .stone{width:104px;height:96px;border:2px solid var(--asphalt);border-radius:52px 52px 5px 5px;background:linear-gradient(var(--paint) 0 38px,var(--plate) 38px);display:flex;flex-direction:column;align-items:center;box-shadow:0 8px 18px -8px rgba(27,32,37,.45);transition:background .3s}
 .stone small{margin-top:15px;height:19px;font-weight:700;font-size:11px;line-height:19px;color:var(--asphalt);white-space:nowrap}
 .stone output{font:700 30px/1 "Overpass Mono",var(--font);margin-top:7px;letter-spacing:-.03em}
@@ -181,6 +182,7 @@ button{cursor:pointer}
 .feed li svg{margin-top:2px;color:var(--kerb)}
 .feed li[data-k=zone] svg{color:var(--green)}
 .feed li[data-k=override] svg{color:var(--amber)}
+.feed li[data-k=mission] svg{color:var(--red)}
 .feed li time{color:var(--kerb);font-size:12px;white-space:nowrap;margin-top:1px}
 .feed li.fresh{animation:fresh 1.6s ease-out}
 @keyframes fresh{from{background:#FFF3C4}to{background:transparent}}
@@ -192,6 +194,29 @@ button{cursor:pointer}
 .fw .up{grid-column:2;grid-row:1/span 3;align-self:center}
 .fw input{display:none}
 .foot{padding:16px 18px 28px;color:var(--kerb);font-size:12px}
+
+/* ---------- emergencies ---------- */
+.sosicon{display:grid;place-items:center;width:38px;height:38px;border-radius:50%;background:var(--red-wash);color:var(--red)}
+.row[data-tone=choose] .sosicon{background:var(--amber-wash);color:var(--amber)}
+.row[data-tone=hosp] .sosicon{background:var(--green-wash);color:var(--green)}
+.pin-sos{position:relative;width:36px;height:36px;border-radius:50%;background:var(--red);border:3px solid #fff;color:#fff;display:grid;place-items:center;box-shadow:0 3px 8px rgba(27,32,37,.45)}
+.pin-sos:after{content:"";position:absolute;inset:-3px;border-radius:50%;border:2px solid var(--red);opacity:0;animation:ring 1.8s ease-out infinite}
+.pin-hosp{width:32px;height:32px;border-radius:8px;background:#fff;border:3px solid var(--red);color:var(--red);display:grid;place-items:center;box-shadow:0 3px 8px rgba(27,32,37,.4)}
+.pin-opt{width:28px;height:28px;border-radius:50%;background:#fff;border:2px solid var(--asphalt);font:700 14px/24px "Overpass Mono",var(--font);text-align:center;box-shadow:0 3px 8px rgba(27,32,37,.35);cursor:pointer}
+.pin-opt:hover{background:var(--paint)}
+.pin-drop{width:30px;height:30px;border-radius:50%;background:var(--red);border:3px solid #fff;opacity:.85;box-shadow:0 3px 8px rgba(27,32,37,.45)}
+.hosplist{display:grid;gap:6px}
+.hosplist button{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:8px;align-items:center;text-align:left;padding:8px 10px;border:1px solid var(--rule);border-radius:var(--radius);background:#fff}
+.hosplist button:hover{background:var(--wash);border-color:#B9C0BC}
+.hosplist b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;border:2px solid var(--asphalt);font:700 12px/1 "Overpass Mono",var(--font)}
+.hosplist span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
+.hosplist em{font-style:normal;color:var(--kerb);font-size:12.5px;white-space:nowrap}
+.hosphead{font-size:12px;color:var(--kerb);font-weight:600}
+.field input[type=text]{flex:1;min-width:0;height:32px;padding:0 9px;border:1px solid #AEB6B2;border-radius:var(--radius);background:#fff;font-size:13px}
+.field input[type=text]:focus{outline:2px solid var(--amb);outline-offset:0;border-color:var(--amb)}
+.field.pos label{min-width:0}
+dialog select{height:38px;padding:0 8px;border:1px solid #AEB6B2;border-radius:var(--radius);background:#fff;font-weight:400;font-size:15px}
+dialog select:focus{outline:2px solid var(--amb);outline-offset:0;border-color:var(--amb)}
 
 /* ---------- dialogs, toasts ---------- */
 dialog{border:1px solid var(--asphalt);border-radius:10px;padding:0;width:min(420px,calc(100vw - 32px));background:var(--plate);color:var(--asphalt);box-shadow:0 30px 60px -20px rgba(27,32,37,.55)}
@@ -217,7 +242,7 @@ dialog .btn{height:36px;padding:0 16px}
   .bar{padding:0 12px}
   .brand span{display:none}
   .panel{border-left:0;border-top:1px solid var(--rule)}
-  .stone{width:76px;height:64px;border-width:1.5px;border-radius:38px 38px 4px 4px;background:linear-gradient(var(--paint) 0 27px,var(--plate) 27px)}
+  .stone{width:70px;height:64px;border-width:1.5px;border-radius:38px 38px 4px 4px;background:linear-gradient(var(--paint) 0 27px,var(--plate) 27px)}
   .stone[data-on=true]{background:linear-gradient(var(--green) 0 27px,var(--plate) 27px)}
   .stone small{margin-top:9px;font-size:10px;height:16px;line-height:16px}
   .stone output{font-size:21px;margin-top:4px}
@@ -247,6 +272,7 @@ dialog .btn{height:36px;padding:0 16px}
   <section class="stage" aria-label="Map">
     <div id="map"></div>
     <div class="hud" id="hud" aria-live="polite">
+      <div class="stone" id="stSos" data-on="false"><small>Emergencies</small><output>0</output><em>in progress</em></div>
       <div class="stone" id="stAmb"><small>Ambulances</small><output>0</output><em>on duty</em></div>
       <div class="stone" id="stLights"><small>Lights</small><output>0</output><em>of 0 online</em></div>
       <div class="stone" id="stPri" data-on="false"><small>Priority</small><output>0</output><em>lights green</em></div>
@@ -256,6 +282,12 @@ dialog .btn{height:36px;padding:0 16px}
   </section>
 
   <aside class="panel" id="panel" aria-label="Units and lights">
+    <section class="sec" id="secSos">
+      <header><h2>Emergencies</h2><span class="count" id="sosCount"></span><span class="grow"></span><button class="btn solid" id="newSos">New emergency</button></header>
+      <div id="sosList"></div>
+      <div class="empty" id="sosEmpty"><b>No emergencies</b>Press New emergency, then click the map where the patient is. Pick an ambulance and it starts navigating.</div>
+    </section>
+
     <section class="sec" id="secAmb">
       <header><h2>Ambulances</h2><span class="count" id="ambCount"></span></header>
       <div class="skel" id="ambSkel"><div></div><div></div></div>
@@ -309,6 +341,17 @@ dialog .btn{height:36px;padding:0 16px}
   </form>
 </dialog>
 
+<dialog id="disDlg">
+  <form method="dialog" id="disForm">
+    <h3>Send an ambulance</h3>
+    <p id="disWhere"></p>
+    <label>What happened<input id="disLabel" maxlength="40" placeholder="Road accident, Ring Road" autocomplete="off"></label>
+    <label>Ambulance<select id="disAmb"></select></label>
+    <div class="err" id="disErr" role="alert"></div>
+    <div class="acts"><button class="btn" type="button" id="disCancel">Cancel</button><button class="btn solid" type="submit">Send ambulance</button></div>
+  </form>
+</dialog>
+
 <dialog id="askDlg">
   <form method="dialog" id="askForm">
     <h3 id="askTitle"></h3>
@@ -344,6 +387,7 @@ var ICON = {
   zone:'<svg width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="12" r="6.5"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2"/></svg>',
   light:'<svg width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="8" y="2.5" width="8" height="19" rx="2.5"/><circle cx="12" cy="7.5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="16.5" r="1.2"/></svg>',
   override:'<svg width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/></svg>',
+  sos:'<svg width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   warn:'<svg width="{s}" height="{s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5l9.5 16.5h-19z"/><path d="M12 10v4.5M12 17.4v.1"/></svg>'
 };
 function icon(name, size){ var w=el("span"); w.style.display="inline-flex"; w.innerHTML=ICON[name].replace(/\{s\}/g, size||20); return w.firstChild; }
@@ -380,7 +424,7 @@ function reconcile(parent, items, keyOf, create, update){
 }
 
 /* ============================================================ state */
-var KEY="", snap=null, skew=0, sel=null, placing=null, wantSel=null;
+var KEY="", snap=null, skew=0, sel=null, placing=null, wantSel=null, dropPos=null, dropMk=null;
 try{ KEY=localStorage.getItem("hqkey")||""; }catch(e){}
 var hist={};   // light id -> [{t, s}] state changes seen by this browser
 var trails={}; // ambulance id -> [[lat,lng]]
@@ -529,8 +573,16 @@ function renderMap(){
       m.bindTooltip(labelEl(l.name||l.id),{permanent:true,direction:"bottom",offset:[0,24],className:"tip"});
       m.on("click", function(){ select("light", l.id, true); });
       lightZone[l.id]=L.circle(ll,{radius:l.radius_m,interactive:false}).addTo(map);
+      m.on("dragstart", function(){ m._drag=true; });
+      m.on("drag", function(){ lightZone[l.id].setLatLng(m.getLatLng()); });
+      m.on("dragend", function(){
+        var p=m.getLatLng(); m._drag=false;
+        act(api("PATCH","/api/lights/"+encodeURIComponent(l.id),{lat:+p.lat.toFixed(6),lng:+p.lng.toFixed(6)}),(l.name||l.id)+" moved");
+      });
     }
-    var cur2=m.getLatLng(); if(cur2.lat!==ll[0]||cur2.lng!==ll[1]){ m.setLatLng(ll); lightZone[l.id].setLatLng(ll); }
+    var cur2=m.getLatLng(); if(!m._drag && (cur2.lat!==ll[0]||cur2.lng!==ll[1])){ m.setLatLng(ll); lightZone[l.id].setLatLng(ll); }
+    var selected=!!(sel&&sel.kind==="light"&&sel.id===l.id);
+    if(selected&&!m.dragging.enabled()) m.dragging.enable(); else if(!selected&&m.dragging.enabled()) m.dragging.disable();
     var key=lamp+"|"+l.online; if(m._key!==key){ m._key=key; m._node._s.innerHTML=signalSVG(lamp,l.online,30); }
     m._node.dataset.priority=pri?"true":"false";
     var tn=m.getTooltip().getContent(); if(tn.textContent!==(l.name||l.id)) tn.textContent=l.name||l.id;
@@ -540,6 +592,7 @@ function renderMap(){
   });
   Object.keys(lightMk).forEach(function(id){ if(!seenL[id]){ map.removeLayer(lightMk[id]); map.removeLayer(lightZone[id]); delete lightMk[id]; delete lightZone[id]; } });
 
+  renderMissionMap();
   if(!fitted && pts.length){ fitted=true; fitAll(true); }
 }
 function fitAll(instant){
@@ -556,26 +609,39 @@ $("keyBtn").appendChild(icon("key",18));
 /* placing a light */
 function beginPlace(id){
   var l=snap && snap.lights.filter(function(x){return x.id===id;})[0]; if(!l) return;
-  placing=id; $("placeText").textContent="Click the map to place "+(l.name||l.id); $("placebar").hidden=false;
+  placing={kind:"light",id:id}; $("placeText").textContent="Click the map to place "+(l.name||l.id); $("placebar").hidden=false;
+  map.getContainer().classList.add("placing");
+}
+function beginDrop(){
+  if(!snap || !snap.ambulances.some(function(a){return a.approved;})){ toast("Approve an ambulance first, then send it to an emergency.","err"); return; }
+  placing={kind:"sos"}; $("placeText").textContent="Click the map where the patient is"; $("placebar").hidden=false;
   map.getContainer().classList.add("placing");
 }
 function endPlace(){ placing=null; $("placebar").hidden=true; map.getContainer().classList.remove("placing"); }
 $("placeCancel").addEventListener("click", endPlace);
 map.on("click", function(e){
   if(!placing) return;
-  var id=placing; endPlace();
-  act(api("PATCH","/api/lights/"+encodeURIComponent(id),{lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6)}),"Light placed");
+  var p=placing; endPlace();
+  if(p.kind==="light") act(api("PATCH","/api/lights/"+encodeURIComponent(p.id),{lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6)}),"Light placed");
+  else openDispatch(e.latlng);
 });
 
 /* ============================================================ selection */
+var PFX={amb:"amb:",light:"light:",mis:"mis:"};
+function markerFor(kind,id){ return kind==="amb" ? ambMk[id] : kind==="light" ? lightMk[id] : (sosMk[id]||ambMk[id]); }
+function selExists(s,k){
+  if(k.kind==="amb") return s.ambulances.some(function(x){return x.id===k.id;});
+  if(k.kind==="mis") return s.ambulances.some(function(x){return x.id===k.id && x.mission;});
+  return s.lights.some(function(x){return x.id===k.id;});
+}
 function select(kind, id, scroll){
   sel = (sel && sel.kind===kind && sel.id===id && !scroll) ? null : {kind:kind,id:id};
   renderPanel();
   if(sel){
-    var want=(kind==="amb"?"amb:":"light:")+id, node=null;
+    var want=PFX[kind]+id, node=null;
     Array.prototype.forEach.call(document.querySelectorAll(".row"), function(n){ if(n.dataset.key===want) node=n; });
     if(node) node.scrollIntoView({block:"nearest"});
-    var m = kind==="amb" ? ambMk[id] : lightMk[id];
+    var m = markerFor(kind,id);
     if(m){ var z=Math.max(map.getZoom(),16); map.flyTo(m.getLatLng(), z, {duration:.55}); }
   }
   renderMap();
@@ -633,6 +699,7 @@ function updateAmb(r, a){
   if(st==="pending") stateText = a.online ? "Reporting its position, not approved yet" : "Waiting for approval";
   else if(st==="offline") stateText = "Last heard "+dur(a.age_s==null?0:a.age_s)+" ago";
   else if(a.zones && a.zones.length) stateText = "Holding "+a.zones.length+(a.zones.length===1?" light":" lights")+" green";
+  else if(a.mission) stateText = missionWords(a.mission);
   else stateText = "On the road, no light needs to change";
   setText(x.st, stateText);
   x.act.onclick=function(e){ e.stopPropagation(); var wasApproved=a.approved;
@@ -685,13 +752,17 @@ function createLight(l){
   var hint=el("div","hint","Keys 1 to 5 change the selected light.");
   var rad=el("div","field"); var rl=el("label",null,"Zone radius"); var ri=el("input"); ri.type="range"; ri.min="10"; ri.max="300"; ri.step="5"; var ro=el("output"); rad.appendChild(rl); rad.appendChild(ri); rad.appendChild(ro);
   var acts=el("div","acts"); var place=el("button","btn"); place.type="button"; var gps=el("button","btn"); gps.type="button"; gps.textContent="Use my location"; var rm=el("button","btn quiet danger","Remove light"); rm.type="button";
-  acts.appendChild(place); acts.appendChild(gps); acts.appendChild(rm);
+  var useAmb=el("button","btn","Use ambulance position"); useAmb.type="button";
+  acts.appendChild(place); acts.appendChild(useAmb); acts.appendChild(gps); acts.appendChild(rm);
+  var pos=el("div","field pos"); var pl=el("label",null,"Position"); var pi=el("input"); pi.type="text"; pi.placeholder="28.613900, 77.209000"; pi.setAttribute("aria-label","Latitude and longitude"); pi.autocomplete="off"; pi.spellcheck=false; var pb=el("button","btn","Set"); pb.type="button";
+  pos.appendChild(pl); pos.appendChild(pi); pos.appendChild(pb);
+  var posHint=el("div","hint","Drag the pin on the map, or paste coordinates from Google Maps. For the exact spot, park the ambulance at the light and press Use ambulance position.");
   var meta=el("div","hint");
-  more.appendChild(seg); more.appendChild(hint); more.appendChild(rad); more.appendChild(acts); more.appendChild(meta);
+  more.appendChild(seg); more.appendChild(hint); more.appendChild(rad); more.appendChild(pos); more.appendChild(posHint); more.appendChild(acts); more.appendChild(meta);
   var tlw=el("div"); tlw.style.gridColumn="2 / -1"; var tl=document.createElementNS("http://www.w3.org/2000/svg","svg"); tl.setAttribute("class","timeline"); tl.setAttribute("viewBox","0 0 600 12"); tl.setAttribute("preserveAspectRatio","none"); tl.setAttribute("role","img");
   var cap=el("div","tl-cap"); var capL=el("span",null,"60 s ago"); cap.appendChild(capL); cap.appendChild(el("span",null,"now")); tlw.appendChild(tl); tlw.appendChild(cap);
   r.appendChild(lead); r.appendChild(name); r.appendChild(trail); r.appendChild(st); r.appendChild(tlw); r.appendChild(more);
-  r._r={sg:sg,nm:nm,sm:sm,st:st,tag:tag,wifi:wifi,seg:seg,ri:ri,ro:ro,place:place,gps:gps,rm:rm,meta:meta,more:more,tl:tl,capL:capL,key:"",dragging:false};
+  r._r={sg:sg,nm:nm,sm:sm,st:st,tag:tag,wifi:wifi,seg:seg,ri:ri,ro:ro,place:place,gps:gps,rm:rm,useAmb:useAmb,pi:pi,pb:pb,meta:meta,more:more,tl:tl,capL:capL,key:"",dragging:false};
   ri.addEventListener("pointerdown", function(e){ e.stopPropagation(); r._r.dragging=true; });
   ri.addEventListener("click", function(e){ e.stopPropagation(); });
   ri.addEventListener("input", function(){ ro.textContent=ri.value+" m"; });
@@ -738,6 +809,19 @@ function updateLight(r, l){
     x.gps.onclick=function(e){ e.stopPropagation(); if(!navigator.geolocation){ toast("This browser can't share a location","err"); return; }
       navigator.geolocation.getCurrentPosition(function(p){ act(api("PATCH","/api/lights/"+encodeURIComponent(id),{lat:+p.coords.latitude.toFixed(6),lng:+p.coords.longitude.toFixed(6)}),"Light placed at your location"); },
         function(){ toast("Location was blocked. Allow it for this site, or place the light on the map.","err"); },{enableHighAccuracy:true,timeout:10000}); };
+    if(document.activeElement!==x.pi) x.pi.value = l.placed ? l.lat.toFixed(6)+", "+l.lng.toFixed(6) : "";
+    x.pi.onclick=function(e){ e.stopPropagation(); };
+    x.pi.onfocus=function(){ x.pi.select(); };
+    x.pi.onkeydown=function(e){ e.stopPropagation(); if(e.key==="Enter"){ e.preventDefault(); x.pb.click(); } };
+    x.pb.onclick=function(e){ e.stopPropagation();
+      var m=/^\s*(-?\d+(?:\.\d+)?)\s*[,;\s]\s*(-?\d+(?:\.\d+)?)\s*$/.exec(x.pi.value), la=m?+m[1]:NaN, ln=m?+m[2]:NaN;
+      if(!m || Math.abs(la)>90 || Math.abs(ln)>180){ toast("Type the position as latitude, longitude. Example: 28.6139, 77.2090","err"); return; }
+      act(api("PATCH","/api/lights/"+encodeURIComponent(id),{lat:+la.toFixed(6),lng:+ln.toFixed(6)}),(l.name||id)+" position set"); };
+    x.useAmb.onclick=function(e){ e.stopPropagation();
+      var cands=snap.ambulances.filter(function(a){return a.online && a.fix && a.lat!=null;}); 
+      if(!cands.length){ toast("No ambulance has a GPS fix right now.","err"); return; }
+      var best=cands[0]; if(l.placed){ var bd=1e12; cands.forEach(function(a){ var d=map.distance([a.lat,a.lng],[l.lat,l.lng]); if(d<bd){bd=d;best=a;} }); }
+      act(api("PATCH","/api/lights/"+encodeURIComponent(id),{lat:+best.lat.toFixed(6),lng:+best.lng.toFixed(6)}),(l.name||id)+" set to where "+(best.name||best.id)+" is"); };
     x.rm.onclick=function(e){ e.stopPropagation(); confirmDlg("Remove "+(l.name||id)+"?","The unit goes offline here until it connects again. Its settings are lost.","Remove").then(function(ok){ if(ok) act(api("DELETE","/api/lights/"+encodeURIComponent(id)),(l.name||id)+" removed"); }); };
     setText(x.meta, l.fw ? "Build "+l.fw+(l.online&&l.rssi!=null?", signal "+l.rssi+" dBm":"") : (l.online&&l.rssi!=null?"Signal "+l.rssi+" dBm":""));
   }
@@ -749,7 +833,7 @@ function renderFeed(){
   var firstLoad=!feed.children.length;
   var seenK={}; ev=ev.map(function(e){ var k=e.t+"|"+e.text; seenK[k]=(seenK[k]||0)+1; return {t:e.t,kind:e.kind,text:e.text,k:k+"#"+seenK[k]}; });
   reconcile(feed, ev, function(e){ return e.k; }, function(e){
-    var li=el("li"); li.dataset.k=e.kind; li.appendChild(icon(e.kind==="zone"?"zone":e.kind==="light"?"light":e.kind==="override"?"override":"unit",16));
+    var li=el("li"); li.dataset.k=e.kind; li.appendChild(icon(e.kind==="zone"?"zone":e.kind==="light"?"light":e.kind==="override"?"override":e.kind==="mission"?"sos":"unit",16));
     li.appendChild(el("span",null,e.text)); li.appendChild(el("time",null,clock(e.t)));
     if(!firstLoad && now-e.t<6) li.classList.add("fresh");
     return li;
@@ -791,7 +875,9 @@ function renderFirmware(){
 function renderHud(){
   var ambOn=snap.ambulances.filter(function(a){return a.approved&&a.online;}).length;
   var on=snap.lights.filter(function(l){return l.online;}).length, pri=snap.lights.filter(function(l){return l.online&&l.mode==="priority";}).length;
-  setText($("stAmb").querySelector("output"), ambOn);
+  var sos=snap.ambulances.filter(function(a){return a.mission;}).length;
+  setText($("stSos").querySelector("output"), sos); $("stSos").dataset.on = "false";
+    setText($("stAmb").querySelector("output"), ambOn);
   setText($("stLights").querySelector("output"), on); setText($("stLights").querySelector("em"), "of "+snap.lights.length+" online");
   setText($("stPri").querySelector("output"), pri); $("stPri").dataset.on = pri>0 ? "true":"false";
   setText($("stPri").querySelector("em"), pri===1 ? "light is green" : "lights green");
@@ -804,6 +890,9 @@ function renderPanel(){
   setText($("lightCount"), snap.lights.length ? snap.lights.length : "");
   $("ambEmpty").hidden=snap.ambulances.length>0; $("lightEmpty").hidden=snap.lights.length>0;
   $("allBox").hidden=snap.lights.length<2;
+  var sosItems=snap.ambulances.filter(function(a){return a.mission;});
+  setText($("sosCount"), sosItems.length ? sosItems.length : ""); $("sosEmpty").hidden=sosItems.length>0;
+  reconcile($("sosList"), sosItems, function(a){ return "mis:"+a.id; }, createMis, updateMis);
   reconcile($("ambList"), snap.ambulances, function(a){ return "amb:"+a.id; }, createAmb, updateAmb);
   reconcile($("lightList"), snap.lights, function(l){ return "light:"+l.id; }, createLight, updateLight);
   renderFeed(); renderFirmware(); renderHud();
@@ -815,6 +904,155 @@ var allSeg=makeSeg(function(m){
   if(m==="normal") go(); else confirmDlg("Hold every light "+(m==="off"?"dark":m)+"?","Ambulance priority is paused on all lights until you choose Auto.","Hold all lights").then(function(ok){ if(ok) go(); });
 });
 allSeg.id="allSeg"; $("allSeg").replaceWith(allSeg);
+
+/* ============================================================ emergencies */
+function missionWords(m){
+  if(m.phase==="to_patient") return m.rem_m==null ? "Sent to the patient, waiting for a route" : "To the patient, "+fmtMeters(m.rem_m)+", "+dur(m.eta_s)+" away";
+  if(m.phase==="choose_hospital") return m.hs==="error" ? "Patient on board. No hospital list yet, the ambulance can retry" : m.hs==="ready" ? "Patient on board. Choosing a hospital" : "Patient on board. Finding hospitals nearby";
+  return "To "+m.dest+", "+(m.rem_m==null ? "waiting for a route" : fmtMeters(m.rem_m)+", "+dur(m.eta_s)+" away");
+}
+function lampWord(s){ return s==="red"||s==="yellow"||s==="green" ? s : "dark"; }
+function chooseHospital(ambId, i, name){
+  var a=snap.ambulances.filter(function(x){return x.id===ambId;})[0]||{};
+  confirmDlg("Send "+(a.name||ambId)+" to "+name+"?","The ambulance gets the route to this hospital right away.","Send there").then(function(ok){
+    if(ok) act(api("POST","/api/missions/"+encodeURIComponent(ambId)+"/hospital",{i:i}),"Heading to "+name); });
+}
+function createMis(a){
+  var r=el("div","row"); r.tabIndex=0; r.setAttribute("role","button");
+  var lead=el("div","lead"), ic=el("div","sosicon"); ic.appendChild(icon("sos",20)); lead.appendChild(ic);
+  var name=el("div","name"); var nm=el("span"); var sm=el("small"); name.appendChild(nm); name.appendChild(sm);
+  var st=el("div","state");
+  var trail=el("div","trail"); var tag=el("span","tag"); tag.appendChild(el("i")); tag.appendChild(el("span")); trail.appendChild(tag);
+  var more=el("div","more");
+  var warn=el("div","warn"); warn.appendChild(icon("warn",15)); warn.appendChild(el("span"));
+  var figs=el("dl","figs"); [["To go"],["Arrival in"],["Next light"]].forEach(function(f){ var d=el("div"); d.appendChild(el("dt",null,f[0])); d.appendChild(el("dd")); figs.appendChild(d); });
+  var lline=el("div","hint");
+  var hh=el("div","hosphead","Hospitals nearby, quickest first. Choose one to send the ambulance there."); var hl=el("div","hosplist");
+  var acts=el("div","acts split"); var go=el("button","btn solid"); go.type="button"; var cancel=el("button","btn quiet danger","Cancel emergency"); cancel.type="button"; acts.appendChild(cancel); acts.appendChild(go);
+  more.appendChild(warn); more.appendChild(figs); more.appendChild(lline); more.appendChild(hh); more.appendChild(hl); more.appendChild(acts);
+  r.appendChild(lead); r.appendChild(name); r.appendChild(trail); r.appendChild(st); r.appendChild(more);
+  r._r={nm:nm,sm:sm,st:st,tag:tag,warn:warn,figs:figs,lline:lline,hh:hh,hl:hl,go:go,cancel:cancel,more:more};
+  r.addEventListener("click", function(){ select("mis", r.dataset.key.slice(4)); });
+  r.addEventListener("keydown", function(e){ if((e.key==="Enter"||e.key===" ") && e.target===r){ e.preventDefault(); r.click(); } });
+  return r;
+}
+function updateMis(r, a){
+  var x=r._r, m=a.mission, id=a.id;
+  r.classList.toggle("sel", !!(sel && sel.kind==="mis" && sel.id===id));
+  r.dataset.tone = m.phase==="to_patient" ? "sos" : m.phase==="choose_hospital" ? "choose" : "hosp";
+  setText(x.nm, m.label); setText(x.sm, a.name||a.id);
+  setText(x.st, missionWords(m));
+  setText(x.tag.lastChild, m.eta_s!=null ? dur(m.eta_s) : (m.phase==="choose_hospital" ? "Choosing" : "Waiting"));
+  x.tag.dataset.k = m.phase==="to_patient" ? "red" : m.phase==="choose_hospital" ? "pending" : "green";
+  var open=r.classList.contains("sel"); x.more.hidden=!open;
+  if(!open) return;
+  var msg = m.off ? "The ambulance left the route. A new one is being worked out." : m.approx ? "Road routing is unavailable, so the line is straight. It will switch to roads when the service answers." : (a.lat==null ? "Waiting for the ambulance to report a GPS position." : "");
+  x.warn.hidden=!msg; if(msg) setText(x.warn.lastChild, msg);
+  var dd=x.figs.querySelectorAll("dd");
+  dd[0].textContent = m.rem_m!=null ? fmtMeters(m.rem_m) : "None";
+  dd[1].textContent = m.eta_s!=null ? dur(m.eta_s) : "None";
+  dd[2].textContent=""; if(m.light){ dd[2].append(fmtMeters(m.light.m)); dd[2].appendChild(el("small",null,lampWord(m.light.state))); } else dd[2].textContent="None";
+  setText(x.lline, m.light ? (m.light.on_route ? m.light.name+" is "+fmtMeters(m.light.m)+" ahead on the route." : "No light on the route. Nearest is "+m.light.name+", "+fmtMeters(m.light.m)+" away.") : "No traffic light is placed on the map yet.");
+  var choosing = m.phase==="choose_hospital";
+  x.hh.hidden=!choosing || !m.hospitals.length; x.hl.hidden=!choosing || !m.hospitals.length;
+  reconcile(x.hl, choosing ? m.hospitals : [], function(h){ return "h"+h.i; }, function(h){
+    var b=el("button"); b.type="button"; b.appendChild(el("b")); b.appendChild(el("span")); b.appendChild(el("em")); return b;
+  }, function(b,h){
+    setText(b.children[0], h.i+1); setText(b.children[1], h.name); setText(b.children[2], fmtMeters(h.m)+", "+dur(h.s));
+    b.onclick=function(e){ e.stopPropagation(); chooseHospital(id, h.i, h.name); };
+  });
+  var primary = m.phase==="to_patient" ? ["Patient picked up","/pickup","Patient on board. Finding hospitals."] : m.phase==="to_hospital" ? ["Mark handed over","/complete","Emergency closed"] : null;
+  x.go.hidden=!primary;
+  if(primary){ setText(x.go, primary[0]); x.go.onclick=function(e){ e.stopPropagation(); act(api("POST","/api/missions/"+encodeURIComponent(id)+primary[1]), primary[2]); }; }
+  x.cancel.onclick=function(e){ e.stopPropagation(); confirmDlg("Cancel \""+m.label+"\"?","The ambulance goes back to normal tracking and loses its route.","Cancel emergency").then(function(ok){ if(ok) act(api("DELETE","/api/missions/"+encodeURIComponent(id)),"Emergency cancelled"); }); };
+}
+
+/* emergency layers on the map: patient pin, route line, hospital marker, hospital choices */
+var sosMk={}, hospMk={}, optMk={}, routeL={};
+function dropRoute(id){ var c=routeL[id]; if(c){ if(c.casing) map.removeLayer(c.casing); if(c.line) map.removeLayer(c.line); delete routeL[id]; } }
+function syncRoute(a){
+  var m=a.mission, id=a.id;
+  if(!m){ dropRoute(id); return; }
+  var c=routeL[id]||(routeL[id]={rev:-1,busy:false,next:0});
+  if(c.rev===m.rev || c.busy || Date.now()<c.next) return;
+  c.busy=true;
+  api("GET","/api/missions/"+encodeURIComponent(id)+"/route").then(function(r){
+    c.busy=false; c.rev=r.rev;
+    if(c.casing){ map.removeLayer(c.casing); c.casing=null; } if(c.line){ map.removeLayer(c.line); c.line=null; }
+    if(r.route && r.route.length>1){
+      c.casing=L.polyline(r.route,{color:"#fff",weight:10,opacity:.95,lineCap:"round",lineJoin:"round",interactive:false}).addTo(map);
+      c.line=L.polyline(r.route,{color:"#1D5FC4",weight:5,opacity:.95,lineCap:"round",lineJoin:"round",interactive:false}).addTo(map);
+    }
+  }).catch(function(){ c.busy=false; c.next=Date.now()+4000; });
+}
+function renderMissionMap(){
+  var seen={}, seenH={}, seenO={};
+  snap.ambulances.forEach(function(a){
+    var m=a.mission; syncRoute(a); if(!m) return;
+    if(m.phase==="to_patient"){
+      seen[a.id]=1; var ll=[m.patient.lat,m.patient.lng];
+      if(!sosMk[a.id]){
+        var node=el("div","pin-sos"); node.appendChild(icon("sos",18));
+        var mk=sosMk[a.id]=L.marker(ll,{icon:L.divIcon({className:"",html:node,iconSize:[36,36],iconAnchor:[18,18]}),zIndexOffset:700,keyboard:false}).addTo(map);
+        mk.bindTooltip(labelEl(m.label),{permanent:true,direction:"left",offset:[-20,0],className:"tip"});
+        mk.on("click", function(){ select("mis", a.id, true); });
+      }
+      var tn=sosMk[a.id].getTooltip().getContent(); if(tn.textContent!==m.label) tn.textContent=m.label;
+    }
+    if(m.phase==="to_hospital" && m.dest_pos){
+      seenH[a.id]=1; var hl=[m.dest_pos.lat,m.dest_pos.lng];
+      if(!hospMk[a.id]){
+        var hn=el("div","pin-hosp"); hn.appendChild(icon("sos",16));
+        var hm=hospMk[a.id]=L.marker(hl,{icon:L.divIcon({className:"",html:hn,iconSize:[32,32],iconAnchor:[16,16]}),zIndexOffset:650,keyboard:false}).addTo(map);
+        hm.bindTooltip(labelEl(m.dest),{permanent:true,direction:"right",offset:[18,0],className:"tip"});
+      } else { var t2=hospMk[a.id].getTooltip().getContent(); if(t2.textContent!==m.dest) t2.textContent=m.dest; }
+    }
+    if(m.phase==="choose_hospital"){
+      m.hospitals.forEach(function(h){
+        var k=a.id+"#"+h.i; seenO[k]=1;
+        if(!optMk[k]){
+          var on=el("div","pin-opt",String(h.i+1));
+          var om=optMk[k]=L.marker([h.lat,h.lng],{icon:L.divIcon({className:"",html:on,iconSize:[28,28],iconAnchor:[14,14]}),zIndexOffset:600,keyboard:false}).addTo(map);
+          om.bindTooltip(labelEl(h.name),{direction:"right",offset:[16,0],className:"tip"});
+          om.on("click", function(){ chooseHospital(a.id, h.i, h.name); });
+        }
+      });
+    }
+  });
+  Object.keys(sosMk).forEach(function(k){ if(!seen[k]){ map.removeLayer(sosMk[k]); delete sosMk[k]; } });
+  Object.keys(hospMk).forEach(function(k){ if(!seenH[k]){ map.removeLayer(hospMk[k]); delete hospMk[k]; } });
+  Object.keys(optMk).forEach(function(k){ if(!seenO[k]){ map.removeLayer(optMk[k]); delete optMk[k]; } });
+  Object.keys(routeL).forEach(function(k){ if(!snap.ambulances.some(function(a){return a.id===k && a.mission;})) dropRoute(k); });
+}
+
+/* dispatch dialog */
+function clearDrop(){ if(dropMk){ map.removeLayer(dropMk); dropMk=null; } }
+function openDispatch(ll){
+  dropPos={lat:+ll.lat.toFixed(6), lng:+ll.lng.toFixed(6)};
+  clearDrop();
+  dropMk=L.marker(ll,{icon:L.divIcon({className:"",html:'<div class="pin-drop"></div>',iconSize:[30,30],iconAnchor:[15,15]}),interactive:false,keyboard:false}).addTo(map);
+  var sl=$("disAmb"); sl.textContent="";
+  var ambs=snap.ambulances.filter(function(a){return a.approved;});
+  var best=ambs.filter(function(a){return a.online && a.lat!=null;}).sort(function(p,q){ return map.distance([p.lat,p.lng],ll)-map.distance([q.lat,q.lng],ll); })[0] || ambs[0];
+  ambs.forEach(function(a){
+    var o=el("option",null,(a.name||a.id)+(a.online ? (a.lat!=null ? ", "+fmtMeters(map.distance([a.lat,a.lng],ll))+" away" : ", no GPS yet") : ", offline")+(a.mission ? ", busy" : ""));
+    o.value=a.id; if(best && a.id===best.id) o.selected=true; sl.appendChild(o);
+  });
+  setText($("disWhere"), "Patient at "+dropPos.lat.toFixed(5)+", "+dropPos.lng.toFixed(5)+". The nearest free ambulance is picked for you.");
+  $("disErr").textContent=""; $("disLabel").value="";
+  $("disDlg").showModal(); $("disLabel").focus();
+}
+$("newSos").addEventListener("click", beginDrop);
+$("disCancel").addEventListener("click", function(){ $("disDlg").close(); });
+$("disDlg").addEventListener("close", clearDrop);
+$("disForm").addEventListener("submit", function(e){
+  e.preventDefault();
+  var amb=$("disAmb").value; if(!amb){ $("disErr").textContent="Choose an ambulance."; return; }
+  var label=$("disLabel").value.trim()||"Emergency";
+  $("disDlg").close();
+  wantSel={kind:"mis",id:amb};
+  act(api("POST","/api/missions",{amb_id:amb,lat:dropPos.lat,lng:dropPos.lng,label:label}),"Ambulance sent").then(function(r){ if(!r) wantSel=null; });
+});
 
 /* ============================================================ snapshot intake */
 function recordHistory(){
@@ -828,8 +1066,8 @@ function recordHistory(){
 }
 function apply(s){
   snap=s; if(s.server_time) skew=s.server_time-Date.now()/1000;
-  if(sel && !(sel.kind==="amb"?s.ambulances:s.lights).some(function(x){return x.id===sel.id;})) sel=null;
-  if(wantSel && (wantSel.kind==="amb"?s.ambulances:s.lights).some(function(x){return x.id===wantSel.id;})){ sel=wantSel; wantSel=null; }
+  if(sel && !selExists(s,sel)) sel=null;
+  if(wantSel && selExists(s,wantSel)){ sel=wantSel; wantSel=null; }
   recordHistory(); renderPanel(); renderMap();
 }
 

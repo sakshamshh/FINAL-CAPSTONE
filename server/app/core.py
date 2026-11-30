@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from .geofence import Eval, Fix, Geofence, LightRef
+from .nav import Missions
 
 STALE_S = 10.0            # ambulance with no post for this long is released
 LIGHT_STALE_S = 20.0      # light with no status for this long is shown offline
@@ -63,6 +64,7 @@ class Hub:
         self.evals: Dict[str, Dict[str, Eval]] = {}   # amb_id -> light_id -> Eval
         self.seq = 0
         self.events: deque = deque(maxlen=80)          # activity feed shown on the HQ page
+        self.missions = Missions(self)                 # emergencies being navigated to
 
     # ---------- activity feed ----------
     def log(self, kind: str, text: str) -> None:
@@ -100,6 +102,8 @@ class Hub:
         if not approved:
             self.geo.release_all(amb_id)
             self.evals.pop(amb_id, None)
+            if self.missions.by_amb.get(amb_id):
+                self.missions.cancel(amb_id)
         return amb
 
     def remove_ambulance(self, amb_id: str) -> bool:
@@ -107,6 +111,7 @@ class Hub:
         if gone is None:
             return False
         self.log("unit", f"{gone.name or gone.id} removed")
+        self.missions.drop_ambulance(amb_id)
         self.geo.forget(amb_id)
         self.evals.pop(amb_id, None)
         return True
@@ -270,6 +275,7 @@ class Hub:
                 "online": age is not None and age <= STALE_S,
                 "zones": self.geo.active_lights(a.id),
                 "nearest": self.nearest(a.id) if a.approved else None,
+                "mission": self.missions.hq_view(a.id),
             })
         lights = []
         for l in self.lights.values():

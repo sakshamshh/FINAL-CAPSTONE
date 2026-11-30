@@ -2,7 +2,7 @@
 //
 // Libraries (Library Manager):
 //   Adafruit GFX Library, Adafruit ST7735 and ST7789 Library (or Adafruit ILI9341), TinyGPSPlus (Mikal Hart),
-//   ArduinoJson v7, XPT2046_Touchscreen (Paul Stoffregen)
+//   ArduinoJson v7, XPT2046_Touchscreen (Paul Stoffregen), TJpg_Decoder (Bodmer)
 // Board: "ESP32 Dev Module".  Settings live in config.h; this file needs no edits.
 //
 // WIRING
@@ -14,6 +14,9 @@
 //
 // What it does: reads GPS, posts the position to the server about once a second and
 // shows the result. The server decides when a light should turn green.
+// Navigation: when HQ sends this unit to an emergency, the screen becomes a map with turn-by-turn
+// directions and the distance to the next traffic light (nav_ui.h). After pickup you choose a hospital
+// on the touch screen and it navigates there. The map picture is drawn by the server.
 
 #include <WiFi.h>
 #include <WiFiMulti.h>
@@ -23,6 +26,7 @@
 #include <ArduinoJson.h>
 #include <TinyGPSPlus.h>
 #include <Adafruit_GFX.h>
+#include <TJpg_Decoder.h>
 #include "config.h"
 #if TFT_DRIVER == 0
 #include <Adafruit_ILI9341.h>
@@ -56,7 +60,29 @@ struct GpsSnap {
   int sats = 0;
   uint32_t bytes = 0;
 };
+struct HospRow { char name[30]; uint32_t m; uint32_t s; };
+struct NavSnap {
+  bool active = false;
+  uint8_t phase = 0;                 // 0 to the patient, 1 choosing a hospital, 2 to the hospital
+  char label[32] = "";
+  char dest[32] = "";
+  bool haveRoute = false;
+  uint32_t remM = 0, etaS = 0, turnM = 0;
+  uint8_t turn = 0;                  // 0 straight 1 left 2 right 3 slight left 4 slight right 5 sharp left 6 sharp right 7 u-turn 8 roundabout 9 arrive
+  char text[32] = "";
+  char street[28] = "";
+  bool arrive = false, approx = false, off = false;
+  bool haveLight = false, lightOnRoute = false;
+  char lightName[26] = "";
+  uint32_t lightM = 0;
+  uint8_t lightState = 0;            // 0 dark 1 red 2 yellow 3 green
+  int32_t mapRev = 0;
+  uint8_t hs = 0;                    // hospital list: 0 loading 1 ready 2 error
+  uint8_t nHosp = 0;
+  HospRow hosp[5];
+};
 struct NetSnap {
+  NavSnap nav;
   bool wifi = false;
   bool serverOk = false;        // last location post succeeded
   bool authFail = false;
@@ -149,6 +175,125 @@ bool doRegister() {
   return code == 200;
 }
 
+// ---------- navigation: what the server tells us, what we ask it, the map picture ----------
+#if TOUCH_ENABLED
+#define MAP_BUF_MAX 20000
+uint8_t* g_mapBuf[2] = {nullptr, nullptr};
+volatile int g_mapReady = -1;          // buffer holding a frame the screen has not drawn yet
+volatile int g_mapDecode = -1;         // buffer the screen is drawing right now
+volatile uint32_t g_mapLen = 0;
+volatile uint32_t g_mapAt = 0;         // millis() of the last good frame
+
+volatile uint8_t g_actKind = 0;        // 1 patient on board, 2 choose hospital, 3 handed over
+volatile int8_t g_actIdx = 0;
+volatile bool g_actBusy = false;       // a tap is being sent to the server
+volatile uint32_t g_actFailAt = 0;
+
+void requestAction(uint8_t kind, int8_t idx) {
+  Lock l;
+  if (g_actBusy) return;
+  g_actKind = kind; g_actIdx = idx; g_actBusy = true;
+}
+
+static uint8_t lampCode(const char* s) {
+  if (!strcmp(s, "red")) return 1;
+  if (!strcmp(s, "yellow")) return 2;
+  if (!strcmp(s, "green")) return 3;
+  return 0;
+}
+
+// Called with the lock held.
+void parseNav(JsonVariant v) {
+  NavSnap& N = g_net.nav;
+  if (!v.is<JsonObject>()) { N.active = false; return; }
+  JsonObject o = v.as<JsonObject>();
+  N = NavSnap();
+  N.active = true;
+  const char* ph = o["phase"] | "to_patient";
+  N.phase = !strcmp(ph, "choose_hospital") ? 1 : !strcmp(ph, "to_hospital") ? 2 : 0;
+  strlcpy(N.label, o["label"] | "Emergency", sizeof N.label);
+  strlcpy(N.dest, o["dest"] | "", sizeof N.dest);
+  N.mapRev = o["map_rev"] | 0;
+  if (N.phase == 1) {
+    const char* hs = o["hs"] | "loading";
+    N.hs = !strcmp(hs, "ready") ? 1 : !strcmp(hs, "error") ? 2 : 0;
+    for (JsonObject h : o["hospitals"].as<JsonArray>()) {
+      if (N.nHosp >= 5) break;
+      HospRow& r = N.hosp[N.nHosp++];
+      strlcpy(r.name, h["n"] | "?", sizeof r.name);
+      r.m = h["m"] | 0; r.s = h["s"] | 0;
+    }
+    if (N.hs == 1 && N.nHosp == 0) N.hs = 2;
+    return;
+  }
+  N.haveRoute = !o["rem_m"].isNull();
+  if (!N.haveRoute) return;
+  N.remM = o["rem_m"] | 0; N.etaS = o["eta_s"] | 0;
+  N.turn = o["turn"] | 0; N.turnM = o["turn_m"] | 0;
+  strlcpy(N.text, o["text"] | "", sizeof N.text);
+  strlcpy(N.street, o["street"] | "", sizeof N.street);
+  N.arrive = o["arrive"] | false; N.approx = o["approx"] | false; N.off = o["off"] | false;
+  if (o["light"].is<JsonObject>()) {
+    JsonObject L = o["light"];
+    N.haveLight = true;
+    strlcpy(N.lightName, L["name"] | "", sizeof N.lightName);
+    N.lightM = L["m"] | 0;
+    N.lightOnRoute = L["on_route"] | false;
+    N.lightState = lampCode(L["state"] | "off");
+  }
+}
+
+// Sends the tap the person made. Runs in the network task.
+void runAction() {
+  char path[64], body[24];
+  uint8_t kind = g_actKind; int8_t idx = g_actIdx;
+  strcpy(body, "{}");
+  if (kind == 1)      snprintf(path, sizeof path, "/api/nav/%s/pickup", g_id);
+  else if (kind == 2) { snprintf(path, sizeof path, "/api/nav/%s/hospital", g_id); snprintf(body, sizeof body, "{\"i\":%d}", idx); }
+  else                snprintf(path, sizeof path, "/api/nav/%s/complete", g_id);
+  JsonDocument doc;
+  int code = httpPostJson(path, body, doc);
+  Serial.printf("[nav] action %u -> HTTP %d\n", kind, code);
+  Lock l;
+  if (code != 200) g_actFailAt = millis();
+  g_actKind = 0; g_actBusy = false;
+}
+
+// Downloads the current map picture into the free buffer. Returns true when a new frame is ready.
+bool fetchMap() {
+  int w;
+  { Lock l;
+    if (g_mapDecode != 0 && g_mapReady != 0) w = 0;
+    else if (g_mapDecode != 1 && g_mapReady != 1) w = 1;
+    else return false; }
+  char url[128];
+  snprintf(url, sizeof url, "%s/api/nav/%s/map.jpg?w=240&h=%d", SERVER_URL, g_id, NAV_MAP_H);
+  http.setReuse(true);
+  http.setTimeout(4000);
+  if (!http.begin(secureClient, url)) return false;
+  http.addHeader("X-Device-Key", DEVICE_KEY);
+  int code = http.GET();
+  bool ok = false;
+  if (code == 200) {
+    int len = http.getSize();
+    if (len > 0 && len <= MAP_BUF_MAX) {
+      WiFiClient* st = http.getStreamPtr();
+      int got = 0; uint32_t t0 = millis();
+      while (got < len && millis() - t0 < 3500) {
+        int n = st->readBytes(g_mapBuf[w] + got, len - got);
+        if (n > 0) got += n;
+        else if (!http.connected()) break;
+        else vTaskDelay(1);
+      }
+      if (got == len) { Lock l; g_mapReady = w; g_mapLen = len; g_mapAt = millis(); ok = true; }
+    }
+  }
+  http.end();
+  if (!ok) secureClient.stop();
+  return ok;
+}
+#endif
+
 void postLocation(uint32_t& nextIntervalMs) {
   GpsSnap g;
   { Lock l; g = g_gps; }
@@ -179,6 +324,9 @@ void postLocation(uint32_t& nextIntervalMs) {
     } else {
       g_net.nearActive = false;
     }
+#if TOUCH_ENABLED
+    parseNav(doc["nav"]);
+#endif
     nextIntervalMs = doc["next_post_ms"] | 1000;
     Serial.printf("[net] ok approved=%d fix=%d near=%s %.1fm active=%d reason=%s\n", g_net.approved, g.fix,
                   g_net.haveNear ? g_net.nearName : "-", g_net.nearDist, g_net.nearActive, g_net.reason);
@@ -196,6 +344,12 @@ void netTask(void*) {
   for (size_t i = 0; i < sizeof(WIFI_NETWORKS) / sizeof(WIFI_NETWORKS[0]); i++)
     wifiMulti.addAP(WIFI_NETWORKS[i].ssid, WIFI_NETWORKS[i].pass);
 
+#if TOUCH_ENABLED
+  for (int i = 0; i < 2; i++) g_mapBuf[i] = (uint8_t*)malloc(MAP_BUF_MAX);
+  if (!g_mapBuf[0] || !g_mapBuf[1]) Serial.println("[nav] not enough memory for the map picture");
+  uint32_t lastMapAt = 0;
+  int32_t lastMapRev = -1;
+#endif
   bool registered = false;
   uint32_t nextPost = 0, lastOk = millis(), lastReg = 0;
   uint32_t lastFw = millis() - (FW_CHECK_EVERY_MS - FW_FIRST_CHECK_MS);
@@ -215,6 +369,9 @@ void netTask(void*) {
       lastReg = now;
       registered = doRegister();
     }
+#if TOUCH_ENABLED
+    if (g_actBusy) { runAction(); nextPost = millis(); now = millis(); }   // a tap goes first, then refresh at once
+#endif
     if ((int32_t)(now - nextPost) >= 0) {
       nextPost = now + 1000;
       uint32_t next = 1000;
@@ -229,10 +386,24 @@ void netTask(void*) {
         ESP.restart();
       }
     }
+#if TOUCH_ENABLED
+    {
+      bool want, near; int32_t rev;
+      { Lock l; want = g_net.approved && g_net.serverOk && g_net.nav.active && g_net.nav.phase != 1;
+        rev = g_net.nav.mapRev; near = g_net.nearActive; }
+      if (!want) lastMapRev = -1;
+      // fetch right after a position post so the next post is never held up for long
+      else if (g_mapBuf[0] && g_mapBuf[1] && rev != lastMapRev && (int32_t)(nextPost - millis()) > 650 &&
+               millis() - lastMapAt >= (near ? 2500UL : 900UL)) {
+        lastMapAt = millis();
+        if (fetchMap()) lastMapRev = rev;
+      }
+    }
+#endif
     if (millis() - lastFw >= FW_CHECK_EVERY_MS) {
       lastFw = millis();
       bool skip;
-      { Lock l; skip = !g_net.serverOk || g_net.nearActive; }   // never update while holding a light green
+      { Lock l; skip = !g_net.serverOk || g_net.nearActive || g_net.nav.active; }   // never update while holding a light green or on a job
       if (!skip) fwCheckAndUpdate(secureClient, g_fwBusy);
     }
     vTaskDelay(pdMS_TO_TICKS(20));
@@ -327,6 +498,10 @@ void drawScreen() {
   drawFld(F_FOOT, buf, C_DIM, C_BG);
 }
 
+#if TOUCH_ENABLED
+#include "nav_ui.h"
+#endif
+
 // ============================================================
 //  OTA
 // ============================================================
@@ -389,6 +564,7 @@ void setup() {
   tft.setCursor(10, 160); tft.print(g_id);
 #if TOUCH_ENABLED
   touchBegin();
+  navInit();
   tft.setTextSize(1); tft.setTextColor(C_DIM, C_BG);
   if (TOUCH_BOOT_RECAL && g_touchOk) { tft.setCursor(10, 190); tft.print("Hold the screen now to recalibrate touch"); }
 #endif
@@ -442,6 +618,11 @@ void loop() {
     { Lock l; busy = g_net.nearActive; }
     if (!busy) { runTouchSetup(false); drawStatic(); }       // never while an ambulance is holding a light
   }
+#endif
+
+#if TOUCH_ENABLED
+  navLoop();
+  if (g_ui != UI_IDLE) { delay(2); return; }       // a navigation screen is showing
 #endif
 
   static uint32_t lastDraw = 0;

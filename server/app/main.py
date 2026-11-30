@@ -19,12 +19,15 @@ from typing import Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .core import Hub
 from .firmware import KINDS, FirmwareStore
+from .mapimg import MapLight, MapReq, TileSource, pick_zoom, render as render_map
+from .nav import downsample, straight_route
+from .providers import Providers
 from .store import Store
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -46,6 +49,9 @@ hub = Hub()
 store = Store()
 firmware = FirmwareStore(os.getenv("FIRMWARE_DIR") or str(Path(__file__).resolve().parent.parent / "firmware"))
 hq_clients: set = set()
+providers = Providers()
+tiles = TileSource()
+bg_tasks: set = set()
 
 
 # ---------- auth ----------
@@ -116,6 +122,56 @@ def light_row(l) -> dict:
     return {"id": l.id, "name": l.name, "lat": l.lat, "lng": l.lng, "radius_m": l.radius_m}
 
 
+def spawn(coro) -> None:
+    t = asyncio.create_task(coro)
+    bg_tasks.add(t)
+    t.add_done_callback(bg_tasks.discard)
+
+
+async def route_task(m) -> None:
+    amb = hub.ambulances.get(m.amb_id)
+    if amb is None or amb.lat is None or m.dest is None:
+        return
+    m.routing = True
+    start, dest = (amb.lat, amb.lng), m.dest
+    try:
+        route = await providers.route(start, dest)
+        if route is None and m.route is None and m.route_fail >= 1:
+            route = straight_route(start, dest)         # service down: a straight line beats a blank screen
+        if hub.missions.by_amb.get(m.amb_id) is m and m.dest == dest:
+            hub.missions.apply_route(m, route, time.monotonic())
+            if route is not None:
+                hub.missions.track(m.amb_id, time.monotonic())
+        else:
+            m.routing = False
+    except Exception as exc:  # noqa: BLE001
+        m.routing = False
+        log.warning("route task failed: %s", exc)
+    await push_hq()
+
+
+async def hospitals_task(m) -> None:
+    amb = hub.ambulances.get(m.amb_id)
+    pos = (amb.lat, amb.lng) if amb is not None and amb.lat is not None else m.patient
+    try:
+        found = await providers.hospitals(pos)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("hospital lookup failed: %s", exc)
+        found = []
+    hub.missions.set_hospitals(m.amb_id, found, error=not found)
+    await push_hq()
+
+
+def kick_route(m) -> None:
+    if hub.missions.needs_route(m, time.monotonic()):
+        spawn(route_task(m))
+
+
+def kick_hospitals(m) -> None:
+    m.hosp_state = "loading"
+    spawn(hospitals_task(m))
+
+
 async def ticker() -> None:
     beat = 0.0
     while True:
@@ -145,6 +201,10 @@ async def lifespan(_: FastAPI):
     task = asyncio.create_task(ticker())
     yield
     task.cancel()
+    try:
+        await providers.close()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 app = FastAPI(title="Ambulance Priority Server v3", lifespan=lifespan)
@@ -197,6 +257,17 @@ class LightPatch(BaseModel):
     radius_m: Optional[float] = Field(None, ge=10, le=300)
 
 
+class MissionIn(BaseModel):
+    amb_id: str = Field(pattern=ID_PATTERN)
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+    label: str = Field("Emergency", max_length=40)
+
+
+class PickIn(BaseModel):
+    i: int = Field(ge=0, le=9)
+
+
 class OverrideIn(BaseModel):
     mode: Literal["normal", "red", "yellow", "green", "off"]
 
@@ -232,6 +303,12 @@ async def location(body: LocationIn):
     if is_new or now - amb.last_persist > PERSIST_EVERY_S:
         amb.last_persist = now
         persist(store.save_ambulance, amb_row(amb))
+    now_m = time.monotonic()
+    mission = hub.missions.by_amb.get(body.id)
+    if mission is not None and res["accepted"]:
+        hub.missions.track(body.id, now_m)
+        kick_route(mission)
+    res["nav"] = hub.missions.device_view(body.id, now_m)
     await push_changed()
     res["next_post_ms"] = 1000 if res["approved"] else 3000
     return res
@@ -321,6 +398,137 @@ async def override_all(body: OverrideIn):
     hub.set_override_all(body.mode)
     await push_changed()
     return {"mode": body.mode}
+
+
+# ---------- navigation: HQ side ----------
+def _mission(amb_id: str):
+    m = hub.missions.by_amb.get(amb_id)
+    if m is None:
+        raise HTTPException(404, "no emergency for this ambulance")
+    return m
+
+
+@app.post("/api/missions", dependencies=[Depends(require_admin)])
+async def create_mission(body: MissionIn):
+    try:
+        m = hub.missions.create(body.amb_id, body.lat, body.lng, body.label)
+    except KeyError:
+        raise HTTPException(404, "unknown ambulance")
+    except PermissionError:
+        raise HTTPException(409, "approve the ambulance first")
+    kick_route(m)
+    await push_hq()
+    return {"id": m.id, "amb_id": m.amb_id}
+
+
+@app.delete("/api/missions/{amb_id}", dependencies=[Depends(require_admin)])
+async def cancel_mission(amb_id: str):
+    if not hub.missions.cancel(amb_id):
+        raise HTTPException(404, "no emergency for this ambulance")
+    await push_hq()
+    return {"cancelled": amb_id}
+
+
+@app.post("/api/missions/{amb_id}/pickup", dependencies=[Depends(require_admin)])
+async def hq_pickup(amb_id: str):
+    return await do_pickup(amb_id)
+
+
+@app.post("/api/missions/{amb_id}/hospital", dependencies=[Depends(require_admin)])
+async def hq_hospital(amb_id: str, body: PickIn):
+    return await do_choose(amb_id, body.i)
+
+
+@app.post("/api/missions/{amb_id}/complete", dependencies=[Depends(require_admin)])
+async def hq_complete(amb_id: str):
+    return await do_complete(amb_id)
+
+
+@app.get("/api/missions/{amb_id}/route", dependencies=[Depends(require_admin)])
+def mission_route(amb_id: str):
+    m = _mission(amb_id)
+    pts = [] if m.route is None else downsample(m.route.pts, 400)
+    return {"rev": m.rev, "route": pts}
+
+
+# ---------- navigation: ambulance side ----------
+async def do_pickup(amb_id: str) -> dict:
+    m = _mission(amb_id)
+    if m.phase == "to_patient":
+        hub.missions.pickup(amb_id)
+        kick_hospitals(m)
+    elif m.phase == "choose_hospital" and m.hosp_state == "error":
+        kick_hospitals(m)                                  # "try again"
+    await push_hq()
+    return {"phase": m.phase}
+
+
+async def do_choose(amb_id: str, index: int) -> dict:
+    m = _mission(amb_id)
+    if hub.missions.choose(amb_id, index) is None:
+        raise HTTPException(409, "pick one of the listed hospitals")
+    kick_route(m)
+    await push_hq()
+    return {"phase": m.phase, "dest": m.dest_name}
+
+
+async def do_complete(amb_id: str) -> dict:
+    if not hub.missions.complete(amb_id):
+        raise HTTPException(404, "no emergency for this ambulance")
+    await push_hq()
+    return {"phase": "done"}
+
+
+@app.post("/api/nav/{amb_id}/pickup", dependencies=[Depends(require_device)])
+async def nav_pickup(amb_id: str):
+    return await do_pickup(amb_id)
+
+
+@app.post("/api/nav/{amb_id}/hospital", dependencies=[Depends(require_device)])
+async def nav_hospital(amb_id: str, body: PickIn):
+    return await do_choose(amb_id, body.i)
+
+
+@app.post("/api/nav/{amb_id}/complete", dependencies=[Depends(require_device)])
+async def nav_complete(amb_id: str):
+    return await do_complete(amb_id)
+
+
+MAP_LOOKAHEAD_M = 2500.0
+
+
+@app.get("/api/nav/{amb_id}/map.jpg", dependencies=[Depends(require_device)])
+async def nav_map(amb_id: str, w: int = Query(240, ge=96, le=320), h: int = Query(208, ge=96, le=320)):
+    amb = hub.ambulances.get(amb_id)
+    if amb is None or amb.lat is None or amb.lng is None:
+        raise HTTPException(404, "no position yet")
+    m = hub.missions.by_amb.get(amb_id)
+    route_pts, heading, dest, kind = [], None, None, "patient"
+    if m is not None:
+        kind = "hospital" if m.phase == "to_hospital" else "patient"
+        dest = m.dest
+        if m.route is not None:
+            r = m.route
+            route_pts = [(amb.lat, amb.lng)]
+            for i in range(min(m.seg + 1, len(r.pts) - 1), len(r.pts)):
+                if r.cum[i] - m.progress_m > MAP_LOOKAHEAD_M:
+                    break
+                route_pts.append(r.pts[i])
+            if len(route_pts) < 2 and r.pts:
+                route_pts.append(r.pts[-1])
+            heading = m.heading
+        if heading is None or (m.route is None and amb.course is not None):
+            heading = amb.course
+    elif amb.course is not None and amb.speed_ms > 1.5:
+        heading = amb.course
+    lights = []
+    for l in hub.lights.values():
+        if l.placed:
+            lights.append(MapLight(l.lat, l.lng, l.lamp or "off", l.radius_m,
+                                   hub.command_for(l)["mode"] == "priority"))
+    req = MapReq(amb.lat, amb.lng, heading, pick_zoom(amb.speed_ms * 3.6), w, h, route_pts, lights, dest, kind)
+    jpg = await asyncio.get_running_loop().run_in_executor(None, render_map, req, tiles)
+    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 # ---------- firmware (over-the-internet updates) ----------
