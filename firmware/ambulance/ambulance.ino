@@ -21,6 +21,7 @@
 #include <WiFi.h>
 #include <WiFiMulti.h>
 #include <WiFiClientSecure.h>
+#include <esp_system.h>
 #include <HTTPClient.h>
 #include <ArduinoOTA.h>
 #include <ArduinoJson.h>
@@ -346,6 +347,43 @@ void postLocation(uint32_t& nextIntervalMs) {
   }
 }
 
+// While not connected, every 15 s say why: is the hotspot even visible to the ESP32, on which channel, how strong.
+static const char* wifiStatusName(int s) {
+  switch (s) {
+    case 0: return "idle";
+    case 1: return "network not found";
+    case 3: return "connected";
+    case 4: return "connect failed (usually a wrong password)";
+    case 5: return "connection lost";
+    case 6: return "disconnected";
+    default: return "other";
+  }
+}
+
+static void wifiDiag() {
+  static uint32_t last = 0;
+  if (last && millis() - last < 15000UL) return;
+  last = millis();
+  Serial.printf("[wifi] not connected, status %d = %s\n", WiFi.status(), wifiStatusName(WiFi.status()));
+  int n = WiFi.scanNetworks(false, true);
+  Serial.printf("[wifi] scan sees %d networks (2.4 GHz only; a 5 GHz-only hotspot is invisible)\n", n);
+  for (size_t k = 0; k < sizeof(WIFI_NETWORKS) / sizeof(WIFI_NETWORKS[0]); k++) {
+    bool seen = false;
+    for (int i = 0; i < n && !seen; i++) {
+      if (strcmp(WiFi.SSID(i).c_str(), WIFI_NETWORKS[k].ssid) == 0) {
+        seen = true;
+        Serial.printf("[wifi] '%s' is VISIBLE: channel %d, %d dBm%s\n", WIFI_NETWORKS[k].ssid, WiFi.channel(i), WiFi.RSSI(i),
+                      WiFi.RSSI(i) < -80 ? " (very weak, move the phone closer)" : "");
+      }
+    }
+    if (!seen) Serial.printf("[wifi] '%s' is NOT visible: hotspot off, name typed wrong, or it is 5 GHz only\n", WIFI_NETWORKS[k].ssid);
+  }
+  for (int i = 0; i < n && i < 8; i++)
+    Serial.printf("[wifi]   seen: '%s' ch %d %d dBm %s\n", WiFi.SSID(i).c_str(), WiFi.channel(i), WiFi.RSSI(i),
+                  WiFi.encryptionType(i) == WIFI_AUTH_OPEN ? "open" : "secured");
+  WiFi.scanDelete();
+}
+
 void netTask(void*) {
   secureClient.setInsecure();   // demo: encrypted, but the server certificate is not verified
   for (size_t i = 0; i < sizeof(WIFI_NETWORKS) / sizeof(WIFI_NETWORKS[0]); i++)
@@ -357,7 +395,7 @@ void netTask(void*) {
   uint32_t lastMapAt = 0;
   int32_t lastMapRev = -1;
 #endif
-  bool registered = false;
+  bool registered = false, wasUp = false;
   uint32_t nextPost = 0, lastOk = millis(), lastReg = 0;
   uint32_t lastFw = millis() - (FW_CHECK_EVERY_MS - FW_FIRST_CHECK_MS);
   uint32_t interval = 1000;
@@ -365,9 +403,14 @@ void netTask(void*) {
     if (WiFi.status() != WL_CONNECTED) {
       { Lock l; g_net.wifi = false; g_net.serverOk = false; }
       secureClient.stop();
-      wifiMulti.run(10000);
+      if (wasUp) { wasUp = false; Serial.println("[wifi] connection lost"); }
+      if (wifiMulti.run(10000) != WL_CONNECTED) wifiDiag();
       vTaskDelay(pdMS_TO_TICKS(200));
       continue;
+    }
+    if (!wasUp) {
+      wasUp = true;
+      Serial.printf("[wifi] connected to '%s', ip %s, %d dBm\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
     }
     { Lock l; g_net.wifi = true; }
 
@@ -535,6 +578,12 @@ void startOta() {
 // ============================================================
 void setup() {
   Serial.begin(115200);
+  {
+    esp_reset_reason_t rr = esp_reset_reason();
+    Serial.printf("\nreset reason %d (%s)\n", (int)rr, rr == ESP_RST_BROWNOUT ? "BROWNOUT: the power supply sagged, check wiring / USB cable / port"
+                                                    : rr == ESP_RST_POWERON ? "power on" : rr == ESP_RST_SW ? "software restart"
+                                                    : rr == ESP_RST_PANIC ? "crash" : "other");
+  }
 #if TOUCH_ENABLED
   pinMode(TOUCH_CS_PIN, OUTPUT);          // keep the touch chip deselected while the screen starts up
   digitalWrite(TOUCH_CS_PIN, HIGH);
