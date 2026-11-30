@@ -357,7 +357,8 @@ class Missions:
             return
         prog, off, seg = project(m.route, amb.lat, amb.lng, m.seg)
         m.progress_m, m.off_m, m.seg = prog, off, seg
-        if off > OFF_ROUTE_M and not m.route.approx:
+        # a Wi-Fi or hand-placed position is too rough to decide the unit left the route
+        if off > OFF_ROUTE_M and not m.route.approx and amb.pos_src in ("gps", ""):
             if m.off_since is None:
                 m.off_since = now
         else:

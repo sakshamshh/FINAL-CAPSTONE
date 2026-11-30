@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -25,6 +26,14 @@ OVERPASS = [u.strip() for u in os.getenv(
 ).split(",") if u.strip()]
 OVERPASS_TIMEOUT_S = 22.0
 CACHE_TTL_S = 6 * 3600
+
+# Wi-Fi positioning (Google Geolocation API). Set GEOLOCATION_API_KEY on Render; without it the feature is off.
+GEO_KEY = os.getenv("GEOLOCATION_API_KEY", "").strip()
+GEO_URL = os.getenv("GEOLOCATION_URL", "https://www.googleapis.com/geolocation/v1/geolocate")
+WIFI_CACHE_S = 120.0          # same set of networks: reuse the answer
+WIFI_FAIL_CACHE_S = 12.0      # a failed lookup is retried after this long
+WIFI_MAX_ACC_M = 3000.0       # an answer vaguer than this is useless for navigation
+MAC_RE = re.compile(r"^[0-9a-f]{2}(:[0-9a-f]{2}){5}$")
 
 # Last resort when every Overpass mirror is down, so a demo never ends on "no hospitals".
 # Approximate positions (good to a few hundred metres) of large emergency hospitals.
@@ -51,9 +60,71 @@ class Providers:
     def __init__(self, client: Optional[httpx.AsyncClient] = None) -> None:
         self.client = client or httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=4.0), headers={"User-Agent": UA})
         self._cache: Dict[Tuple[float, float, int], Tuple[float, List[Dict[str, Any]]]] = {}
+        self._wifi_cache: Dict[str, Tuple[float, Optional[Tuple[float, float, float]], str]] = {}
 
     async def close(self) -> None:
         await self.client.aclose()
+
+    # ---- where is this unit, from the Wi-Fi networks it can hear (used only when GPS has no fix)
+    @property
+    def wifi_enabled(self) -> bool:
+        return bool(GEO_KEY)
+
+    @staticmethod
+    def clean_aps(aps: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """Normalise, drop phone hotspots and junk, keep the 12 strongest. Needs at least 2 to be useful."""
+        seen: Dict[str, Dict[str, Any]] = {}
+        for a in aps or []:
+            mac = str(a.get("m", "")).strip().lower().replace("-", ":")
+            if not MAC_RE.match(mac) or mac == "00:00:00:00:00:00" or mac.startswith("ff:ff"):
+                continue
+            if int(mac[:2], 16) & 0x02:                    # locally administered: phone hotspots and repeaters
+                continue
+            rssi = a.get("r")
+            if not isinstance(rssi, int) or not (-100 <= rssi <= -10):
+                continue
+            if mac not in seen or rssi > seen[mac]["r"]:
+                seen[mac] = {"m": mac, "r": rssi, "c": a.get("c")}
+        out = sorted(seen.values(), key=lambda x: -x["r"])[:12]
+        return out
+
+    async def wifi_locate(self, aps: List[Dict[str, Any]]) -> Tuple[Optional[Tuple[float, float, float]], str]:
+        """Returns ((lat, lng, accuracy_m) or None, state). state: ok, no_key, no_aps, not_found, error."""
+        if not GEO_KEY:
+            return None, "no_key"
+        good = self.clean_aps(aps)
+        if len(good) < 2:
+            return None, "no_aps"
+        sig = ",".join(sorted(a["m"] for a in good[:6]))
+        now = time.monotonic()
+        hit = self._wifi_cache.get(sig)
+        if hit is not None and now - hit[0] < (WIFI_CACHE_S if hit[1] else WIFI_FAIL_CACHE_S):
+            return hit[1], ("ok" if hit[1] else hit[2])
+        body = {"considerIp": False,
+                "wifiAccessPoints": [{"macAddress": a["m"], "signalStrength": a["r"],
+                                      **({"channel": a["c"]} if isinstance(a.get("c"), int) and 1 <= a["c"] <= 196 else {})}
+                                     for a in good]}
+        try:
+            r = await self.client.post(GEO_URL, params={"key": GEO_KEY}, json=body, timeout=6.0)
+            if r.status_code == 404:                      # Google does not know these networks
+                self._wifi_cache[sig] = (now, None, "not_found")
+                return None, "not_found"
+            r.raise_for_status()
+            d = r.json()
+            loc = d.get("location") or {}
+            lat, lng, acc = float(loc["lat"]), float(loc["lng"]), float(d.get("accuracy", 150.0))
+            if not (-90 <= lat <= 90 and -180 <= lng <= 180) or acc > WIFI_MAX_ACC_M:
+                self._wifi_cache[sig] = (now, None, "not_found")
+                return None, "not_found"
+            res = (lat, lng, acc)
+            self._wifi_cache[sig] = (now, res, "ok")
+            if len(self._wifi_cache) > 200:
+                self._wifi_cache.clear()
+            return res, "ok"
+        except Exception as exc:  # noqa: BLE001
+            log.warning("Wi-Fi lookup failed: %s", exc)
+            self._wifi_cache[sig] = (now, None, "error")
+            return None, "error"
 
     # ---- driving route
     async def route(self, a: Tuple[float, float], b: Tuple[float, float]) -> Optional[Route]:

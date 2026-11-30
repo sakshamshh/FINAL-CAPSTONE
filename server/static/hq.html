@@ -592,7 +592,7 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:19,attribu
 map.on("zoomstart", function(){ $("map").classList.add("zooming"); });
 map.on("zoomend", function(){ $("map").classList.remove("zooming"); });
 
-var ambMk={}, ambTrail={}, lightMk={}, lightZone={}, fitted=false;
+var ambMk={}, ambTrail={}, ambAcc={}, lightMk={}, lightZone={}, fitted=false;
 
 function ambIcon(a){
   var wrap=el("div","amb-pin"), dir=el("div","dir"), body=el("div","body");
@@ -636,8 +636,14 @@ function renderMap(){
     var tr=trails[a.id], last=tr[tr.length-1];
     if(st==="live" && (!last || last[0]!==ll[0] || last[1]!==ll[1])){ tr.push(ll); if(tr.length>40) tr.shift(); ambTrail[a.id].setLatLngs(tr); }
     if(st!=="live" && tr.length){ tr.length=0; ambTrail[a.id].setLatLngs([]); }
+    // Wi-Fi positions are rough: show how rough
+    if(a.pos_src==="wifi" && a.pos_acc>0 && st==="live"){
+      var ac=ambAcc[a.id];
+      if(!ac) ac=ambAcc[a.id]=L.circle(ll,{radius:a.pos_acc,color:"#1D5FC4",weight:1,opacity:.5,fillColor:"#1D5FC4",fillOpacity:.08,interactive:false}).addTo(map);
+      else { ac.setLatLng(ll); ac.setRadius(a.pos_acc); }
+    } else if(ambAcc[a.id]){ map.removeLayer(ambAcc[a.id]); delete ambAcc[a.id]; }
   });
-  Object.keys(ambMk).forEach(function(id){ if(!seen[id]){ map.removeLayer(ambMk[id]); map.removeLayer(ambTrail[id]); delete ambMk[id]; delete ambTrail[id]; delete trails[id]; } });
+  Object.keys(ambMk).forEach(function(id){ if(!seen[id]){ map.removeLayer(ambMk[id]); map.removeLayer(ambTrail[id]); if(ambAcc[id]){ map.removeLayer(ambAcc[id]); delete ambAcc[id]; } delete ambMk[id]; delete ambTrail[id]; delete trails[id]; } });
 
   var seenL={};
   snap.lights.forEach(function(l){
@@ -692,6 +698,11 @@ function beginPlace(id){
   placing={kind:"light",id:id}; $("placeText").textContent="Click the map to place "+(l.name||l.id); $("placebar").hidden=false;
   map.getContainer().classList.add("placing");
 }
+function beginPin(id){
+  var a=snap && snap.ambulances.filter(function(x){return x.id===id;})[0]; if(!a) return;
+  placing={kind:"ambpos",id:id}; $("placeText").textContent="Click the map where "+(a.name||a.id)+" is"; $("placebar").hidden=false;
+  map.getContainer().classList.add("placing");
+}
 function beginDrop(){
   if(!snap || !snap.ambulances.some(function(a){return a.approved;})){ toast("Approve an ambulance first, then send it to an emergency.","err"); return; }
   placing={kind:"sos"}; $("placeText").textContent="Click the map where the patient is"; $("placebar").hidden=false;
@@ -703,6 +714,7 @@ map.on("click", function(e){
   if(!placing) return;
   var p=placing; endPlace();
   if(p.kind==="light") act(api("PATCH","/api/lights/"+encodeURIComponent(p.id),{lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6)}),"Light placed");
+  else if(p.kind==="ambpos") act(api("PUT","/api/ambulances/"+encodeURIComponent(p.id)+"/position",{lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6)}),"Position set. Real GPS replaces it as soon as it has a fix");
   else openDispatch(e.latlng);
 });
 
@@ -758,12 +770,13 @@ function createAmb(a){
   var trail=el("div","trail"); var tag=el("span","tag"); tag.appendChild(el("i")); tag.appendChild(el("span")); var act1=el("button","btn"); act1.type="button"; trail.appendChild(tag); trail.appendChild(act1);
   var more=el("div","more");
   var warn=el("div","warn"); warn.appendChild(icon("warn",15)); warn.appendChild(el("span"));
-  var figs=el("dl","figs"); [["Speed","speed"],["Heading","head"],["GPS"," gps"]].forEach(function(f){ var d=el("div"); d.appendChild(el("dt",null,f[0])); var dd=el("dd"); d.appendChild(dd); figs.appendChild(d); });
+  var figs=el("dl","figs"); [["Speed","speed"],["Heading","head"],["Position","gps"]].forEach(function(f){ var d=el("div"); d.appendChild(el("dt",null,f[0])); var dd=el("dd"); d.appendChild(dd); figs.appendChild(d); });
   var near=el("div","near"); var tx=el("div","txt"); tx.appendChild(el("span")); tx.appendChild(el("span")); var mt=el("div","meter"); mt.appendChild(el("b")); mt.appendChild(el("u")); near.appendChild(tx); near.appendChild(mt);
+  var pinrow=el("div","acts"); var pinb=el("button","btn","Set position on map"); pinb.type="button"; var unpin=el("button","btn quiet","Clear pin"); unpin.type="button"; pinrow.appendChild(pinb); pinrow.appendChild(unpin);
   var rm=el("div","acts split"); var rmb=el("button","btn quiet danger","Remove ambulance"); rmb.type="button"; rm.appendChild(rmb); var idl=el("span","hint"); rm.appendChild(idl);
-  more.appendChild(warn); more.appendChild(figs); more.appendChild(near); more.appendChild(rm);
+  more.appendChild(warn); more.appendChild(figs); more.appendChild(near); more.appendChild(pinrow); more.appendChild(rm);
   r.appendChild(lead); r.appendChild(name); r.appendChild(trail); r.appendChild(st); r.appendChild(more);
-  r._r={nm:nm,sm:sm,st:st,tag:tag,act:act1,warn:warn,figs:figs,near:near,more:more,rmb:rmb,idl:idl,ic:ic};
+  r._r={nm:nm,sm:sm,st:st,tag:tag,act:act1,warn:warn,figs:figs,near:near,more:more,rmb:rmb,idl:idl,ic:ic,pinb:pinb,unpin:unpin};
   r.addEventListener("click", function(){ select("amb", r.dataset.key.slice(4)); });
   r.addEventListener("keydown", function(e){ if((e.key==="Enter"||e.key===" ") && e.target===r){ e.preventDefault(); r.click(); } });
   return r;
@@ -788,13 +801,27 @@ function updateAmb(r, a){
   var open = r.classList.contains("sel");
   x.more.hidden=!open;
   if(open){
-    var bad = a.online && (!a.fix || a.reason);
-    x.warn.hidden=!bad; if(bad) setText(x.warn.lastChild, a.reason ? (REASON[a.reason]||a.reason) : "No GPS fix yet");
+    var gpsNow = a.pos_src==="gps";
+    var bad = a.online && (!a.fix || a.reason), note="";
+    if(a.online && !gpsNow && a.pos_src==="wifi") note="No GPS fix. Using a Wi-Fi position, about "+fmtMeters(a.pos_acc||100)+". Lights only react to real GPS.";
+    else if(a.online && !gpsNow && a.pos_src==="manual") note="No GPS fix. Position pinned by HQ. Lights only react to real GPS.";
+    else if(bad) note = a.reason ? (REASON[a.reason]||a.reason) : "No GPS fix yet";
+    if(a.online && !gpsNow && !a.fix){
+      if(a.wifi_state==="no_key" && !snap.wifi_locate) note += (note?" ":"")+"Wi-Fi positioning is off: set GEOLOCATION_API_KEY on the server.";
+      else if(a.wifi_state==="not_found" && a.pos_src!=="wifi") note += (note?" ":"")+"Wi-Fi networks here are not in the location database.";
+    }
+    x.warn.hidden=!note; if(note) setText(x.warn.lastChild, note);
     var dd=x.figs.querySelectorAll("dd");
     dd[0].textContent=""; dd[1].textContent=""; dd[2].textContent="";
     if(a.online && a.speed_kmh!=null){ dd[0].append(String(Math.round(a.speed_kmh))); dd[0].appendChild(el("small",null,"km/h")); } else dd[0].textContent="None";
     dd[1].textContent = (a.online && a.course!=null && a.speed_kmh>2) ? compass(a.course).replace("north-","N").replace("south-","S").replace("north","N").replace("south","S").replace("east","E").replace("west","W") : "None";
-    if(a.sats!=null){ dd[2].append(a.sats+" sats"); if(a.hdop!=null) dd[2].appendChild(el("small",null,"HDOP "+a.hdop.toFixed(1))); } else dd[2].textContent="None";
+    if(a.pos_src==="wifi"){ dd[2].append("Wi-Fi"); dd[2].appendChild(el("small",null,"about "+fmtMeters(a.pos_acc||100))); }
+    else if(a.pos_src==="manual"){ dd[2].append("Pinned"); dd[2].appendChild(el("small",null,"by HQ")); }
+    else if(a.pos_src==="last"){ dd[2].append("Old"); dd[2].appendChild(el("small",null,"last known")); }
+    else if(a.sats!=null){ dd[2].append(a.sats+" sats"); if(a.hdop!=null) dd[2].appendChild(el("small",null,"HDOP "+a.hdop.toFixed(1))); } else dd[2].textContent="None";
+    x.pinb.onclick=function(e){ e.stopPropagation(); beginPin(id); };
+    x.unpin.hidden=!a.manual;
+    x.unpin.onclick=function(e){ e.stopPropagation(); act(api("DELETE","/api/ambulances/"+encodeURIComponent(id)+"/position"),"Pin cleared"); };
     var n=a.nearest;
     x.near.hidden=!n;
     if(n){
@@ -898,8 +925,8 @@ function updateLight(r, l){
       if(!m || Math.abs(la)>90 || Math.abs(ln)>180){ toast("Type the position as latitude, longitude. Example: 28.6139, 77.2090","err"); return; }
       act(api("PATCH","/api/lights/"+encodeURIComponent(id),{lat:+la.toFixed(6),lng:+ln.toFixed(6)}),(l.name||id)+" position set"); };
     x.useAmb.onclick=function(e){ e.stopPropagation();
-      var cands=snap.ambulances.filter(function(a){return a.online && a.fix && a.lat!=null;}); 
-      if(!cands.length){ toast("No ambulance has a GPS fix right now.","err"); return; }
+      var cands=snap.ambulances.filter(function(a){return a.online && a.lat!=null;}); 
+      if(!cands.length){ toast("No ambulance has a position right now.","err"); return; }
       var best=cands[0]; if(l.placed){ var bd=1e12; cands.forEach(function(a){ var d=map.distance([a.lat,a.lng],[l.lat,l.lng]); if(d<bd){bd=d;best=a;} }); }
       act(api("PATCH","/api/lights/"+encodeURIComponent(id),{lat:+best.lat.toFixed(6),lng:+best.lng.toFixed(6)}),(l.name||id)+" set to where "+(best.name||best.id)+" is"); };
     x.rm.onclick=function(e){ e.stopPropagation(); confirmDlg("Remove "+(l.name||id)+"?","The unit goes offline here until it connects again. Its settings are lost.","Remove").then(function(ok){ if(ok) act(api("DELETE","/api/lights/"+encodeURIComponent(id)),(l.name||id)+" removed"); }); };
@@ -1203,7 +1230,7 @@ function openDispatch(ll){
   var ambs=snap.ambulances.filter(function(a){return a.approved;});
   var best=ambs.filter(function(a){return a.online && a.lat!=null;}).sort(function(p,q){ return map.distance([p.lat,p.lng],ll)-map.distance([q.lat,q.lng],ll); })[0] || ambs[0];
   ambs.forEach(function(a){
-    var o=el("option",null,(a.name||a.id)+(a.online ? (a.lat!=null ? ", "+fmtMeters(map.distance([a.lat,a.lng],ll))+" away" : ", no GPS yet") : ", offline")+(a.mission ? ", busy" : ""));
+    var o=el("option",null,(a.name||a.id)+(a.online ? (a.lat!=null ? ", "+fmtMeters(map.distance([a.lat,a.lng],ll))+" away" : ", no position yet") : ", offline")+(a.mission ? ", busy" : ""));
     o.value=a.id; if(best && a.id===best.id) o.selected=true; sl.appendChild(o);
   });
   setText($("disWhere"), "Patient at "+dropPos.lat.toFixed(5)+", "+dropPos.lng.toFixed(5)+". The nearest free ambulance is picked for you.");

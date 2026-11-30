@@ -15,7 +15,7 @@ import os
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
@@ -72,6 +72,7 @@ def require_device(x_device_key: Optional[str] = Header(None)) -> None:
 def full_snapshot() -> dict:
     snap = hub.snapshot()
     snap["firmware"] = {k: firmware.info(k) for k in KINDS}
+    snap["wifi_locate"] = bool(getattr(providers, "wifi_enabled", False))
     return snap
 
 
@@ -167,6 +168,41 @@ def kick_route(m) -> None:
         spawn(route_task(m))
 
 
+WIFI_EVERY_S = 8.0
+wifi_busy: set = set()
+wifi_last: Dict[str, float] = {}
+
+
+async def wifi_task(amb_id: str, aps: list) -> None:
+    try:
+        res, state = await providers.wifi_locate(aps)
+        amb = hub.ambulances.get(amb_id)
+        if amb is None:
+            return
+        if res is None:
+            amb.wifi_state = state
+        else:
+            moved = hub.set_wifi_position(amb_id, res[0], res[1], res[2])
+            mission = hub.missions.by_amb.get(amb_id)
+            if moved and mission is not None:
+                hub.missions.track(amb_id, time.monotonic())
+                kick_route(mission)
+        await push_changed()
+    except Exception as exc:  # noqa: BLE001
+        log.warning("wifi task failed: %s", exc)
+    finally:
+        wifi_busy.discard(amb_id)
+
+
+def kick_wifi(amb_id: str, aps: list) -> None:
+    now = time.monotonic()
+    if amb_id in wifi_busy or now - wifi_last.get(amb_id, 0.0) < WIFI_EVERY_S:
+        return
+    wifi_last[amb_id] = now
+    wifi_busy.add(amb_id)
+    spawn(wifi_task(amb_id, aps))
+
+
 def kick_hospitals(m) -> None:
     m.hosp_state = "loading"
     spawn(hospitals_task(m))
@@ -195,6 +231,8 @@ async def lifespan(_: FastAPI):
         a = hub.register_ambulance(r["id"], r.get("name") or "", r.get("vehicle") or "")
         a.approved = bool(r.get("approved"))
         a.lat, a.lng = r.get("lat"), r.get("lng")
+        if a.lat is not None:
+            a.pos_src = "last"
     for r in lights:
         hub.upsert_light(r["id"], r.get("name"), r.get("lat"), r.get("lng"), r.get("radius_m"))
     hub.events.clear()                       # loading saved units is not news
@@ -230,6 +268,17 @@ class RegisterIn(BaseModel):
     vehicle: str = Field("", max_length=60)
 
 
+class WifiAp(BaseModel):
+    m: str = Field(max_length=17)                       # MAC address
+    r: int = Field(ge=-120, le=0)                       # signal, dBm
+    c: Optional[int] = Field(None, ge=0, le=200)        # channel
+
+
+class PositionIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lng: float = Field(ge=-180, le=180)
+
+
 class LocationIn(BaseModel):
     id: str = Field(pattern=ID_PATTERN)
     lat: float = Field(ge=-90, le=90)
@@ -240,6 +289,7 @@ class LocationIn(BaseModel):
     hdop: Optional[float] = Field(None, ge=0, le=100)
     fix: bool = True
     fw: str = Field("", max_length=16)
+    aps: Optional[List[WifiAp]] = Field(None, max_length=24)    # Wi-Fi networks heard; only sent when GPS has no fix
 
 
 class LightIn(BaseModel):
@@ -306,9 +356,15 @@ async def location(body: LocationIn):
         persist(store.save_ambulance, amb_row(amb))
     now_m = time.monotonic()
     mission = hub.missions.by_amb.get(body.id)
-    if mission is not None and res["nav_ok"]:
+    if mission is not None and (res["nav_ok"] or amb.pos_src in ("manual", "wifi")):
         hub.missions.track(body.id, now_m)
         kick_route(mission)
+    wifi_on = bool(getattr(providers, "wifi_enabled", False))
+    if body.aps and not res["nav_ok"] and wifi_on and not hub._gps_fresh(amb, now_m):
+        kick_wifi(body.id, [a.model_dump() for a in body.aps])
+    elif body.aps and not wifi_on:
+        amb.wifi_state = "no_key"
+    res["wifi_ok"] = wifi_on
     res["nav"] = hub.missions.device_view(body.id, now_m)
     await push_changed()
     res["next_post_ms"] = 1000 if res["approved"] else 3000
@@ -319,6 +375,30 @@ async def location(body: LocationIn):
 @app.get("/api/snapshot", dependencies=[Depends(require_admin)])
 def snapshot():
     return full_snapshot()
+
+
+@app.put("/api/ambulances/{amb_id}/position", dependencies=[Depends(require_admin)])
+async def set_position(amb_id: str, body: PositionIn):
+    """HQ pins an ambulance on the map. Used until real GPS comes back; never moves a light."""
+    amb = hub.set_manual_position(amb_id, body.lat, body.lng)
+    if amb is None:
+        raise HTTPException(404, "unknown ambulance")
+    persist(store.save_ambulance, amb_row(amb))
+    mission = hub.missions.by_amb.get(amb_id)
+    if mission is not None:
+        hub.missions.track(amb_id, time.monotonic())
+        kick_route(mission)
+    await push_changed()
+    return {"ok": True, "pos": hub.pos_view(amb)}
+
+
+@app.delete("/api/ambulances/{amb_id}/position", dependencies=[Depends(require_admin)])
+async def clear_position(amb_id: str):
+    amb = hub.clear_manual_position(amb_id)
+    if amb is None:
+        raise HTTPException(404, "unknown ambulance")
+    await push_changed()
+    return {"ok": True, "pos": hub.pos_view(amb)}
 
 
 @app.post("/api/ambulances/{amb_id}/approve", dependencies=[Depends(require_admin)])

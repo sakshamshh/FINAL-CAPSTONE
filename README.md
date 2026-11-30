@@ -14,6 +14,7 @@ The server decides. The ambulance only reports its position; the light only obey
    - `ADMIN_KEY`  password for the HQ page
    - `DEVICE_KEY` shared key for the two ESP32 units (letters, digits, - _ only)
    - `SUPABASE_URL`, `SUPABASE_KEY` (service-role key). Optional: without them the server runs in memory only.
+   - `GEOLOCATION_API_KEY` Google Geolocation API key. Optional: lets an ambulance with no GPS fix get an approximate position from the Wi-Fi networks around it (about 20-150 m). It moves the map dot and navigation only, never a traffic light. Without it that feature is off. HQ can also pin an ambulance by hand (ambulance row, "Set position on map").
 4. Open `https://<your-app>.onrender.com/`, enter the admin key.
 
 Free Render sleeps when idle: open `/health` a minute before the demo.

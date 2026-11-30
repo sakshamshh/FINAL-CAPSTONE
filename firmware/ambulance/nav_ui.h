@@ -294,7 +294,11 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
     if (N.approx)  { bg = C_AMBER; strcpy(small, "Straight line, no roads"); }
     if (N.off)     { bg = C_AMBER; strcpy(small, "Off route, finding a way"); }
   }
-  if (!g.fix) {
+  if (!g.fix && !g.hold && (g_posSrc == 2 || g_posSrc == 3)) {
+    bg = C_AMBER;
+    if (g_posSrc == 2) snprintf(small, sizeof small, "Wi-Fi position ~%um, no GPS", (unsigned)(g_posAcc > 999 ? 999 : g_posAcc));
+    else strcpy(small, "Position set by HQ, no GPS");
+  } else if (!g.fix) {
     bg = C_AMBER;
     char why[28]; gpsWhyText(g, why, sizeof why);
     snprintf(small, sizeof small, g.hold ? "GPS weak: %s" : "No GPS: %s", why);
@@ -340,7 +344,7 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
   // ---- map
   bool fresh = navDrawMap();
   if (fresh) drawMapButtons(true);
-  if (!g_mapDrawn && millis() > 3000 && !g.fix) navMapPlaceholder("Waiting for GPS");
+  if (!g_mapDrawn && millis() > 3000 && !g.fix && g_posSrc == 0) navMapPlaceholder("Waiting for position");
   (void)fresh;
 }
 

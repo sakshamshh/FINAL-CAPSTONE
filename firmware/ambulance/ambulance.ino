@@ -110,6 +110,15 @@ char g_id[16];                  // "amb-a1b2c3"
 volatile bool g_ota = false;
 volatile bool g_fwBusy = false;      // set while a firmware download is running
 
+// Where the server says our position comes from: 0 none, 1 GPS, 2 Wi-Fi, 3 pinned by HQ, 4 last known. Set by the net task.
+volatile uint8_t g_posSrc = 0;
+volatile uint16_t g_posAcc = 0;            // metres
+volatile bool g_wifiOk = true;             // false when the server has no Wi-Fi positioning key: stop scanning
+struct ApRec { uint8_t mac[6]; int8_t rssi; uint8_t ch; };
+ApRec g_aps[12];
+uint8_t g_apN = 0;
+uint32_t g_apAt = 0;                       // millis() of the last scan
+
 // Types used in function signatures live above the first function (Arduino auto-prototypes).
 struct Fld {
   int16_t x, y, w, h;
@@ -451,17 +460,53 @@ bool fetchMap() {
 }
 #endif
 
+// Wi-Fi networks around us, for the server to turn into an approximate position when GPS has no fix.
+// Runs in the network task (a scan takes about 1.5 s). Phone hotspots (locally administered addresses) are skipped.
+static void scanAps() {
+  int n = WiFi.scanNetworks(false, false, false, 120);
+  g_apN = 0;
+  for (int i = 0; i < n; i++) {
+    int rssi = WiFi.RSSI(i);
+    uint8_t* b = WiFi.BSSID(i);
+    if (!b || rssi < -92 || (b[0] & 0x02)) continue;
+    ApRec r; memcpy(r.mac, b, 6); r.rssi = (int8_t)rssi; r.ch = (uint8_t)WiFi.channel(i);
+    int at = g_apN;
+    if (g_apN < 12) g_apN++;
+    else if (rssi <= g_aps[11].rssi) continue;
+    else at = 11;
+    while (at > 0 && g_aps[at - 1].rssi < r.rssi) { g_aps[at] = g_aps[at - 1]; at--; }
+    g_aps[at] = r;
+  }
+  WiFi.scanDelete();
+  g_apAt = millis();
+  Serial.printf("[wifipos] scan saw %d networks, kept %u usable\n", n, (unsigned)g_apN);
+}
+
 void postLocation(uint32_t& nextIntervalMs) {
   GpsSnap g;
   { Lock l; g = g_gps; }
 
+  bool wantAps = !g.fix && !g.hold && g_wifiOk && millis() > 6000;
+  static uint32_t lastScan = 0;
+  if (wantAps && (lastScan == 0 || millis() - lastScan > WIFI_SCAN_EVERY_MS)) { scanAps(); lastScan = millis(); }
+
   char course[24] = "";
   if (g.courseValid) snprintf(course, sizeof course, "\"course\":%.0f,", g.course);
-  char body[300];
-  snprintf(body, sizeof body,
-           "{\"id\":\"%s\",\"lat\":%.6f,\"lng\":%.6f,\"speed_kmh\":%.1f,%s\"sats\":%d,\"hdop\":%.1f,\"fix\":%s,\"fw\":\"%s\"}",
+  char body[1000];
+  int len = snprintf(body, sizeof body,
+           "{\"id\":\"%s\",\"lat\":%.6f,\"lng\":%.6f,\"speed_kmh\":%.1f,%s\"sats\":%d,\"hdop\":%.1f,\"fix\":%s,\"fw\":\"%s\"",
            g_id, g.fix ? g.lat : 0.0, g.fix ? g.lng : 0.0, g.speedKmh, course, g.sats, g.hdop,
            g.fix ? "true" : "false", g_fwId.c_str());
+  if (wantAps && g_apN >= 2 && g_apAt && millis() - g_apAt < 40000UL && len > 0 && len < (int)sizeof body - 60) {
+    len += snprintf(body + len, sizeof body - len, ",\"aps\":[");
+    for (uint8_t i = 0; i < g_apN && len < (int)sizeof body - 60; i++) {
+      const ApRec& a = g_aps[i];
+      len += snprintf(body + len, sizeof body - len, "%s{\"m\":\"%02x:%02x:%02x:%02x:%02x:%02x\",\"r\":%d,\"c\":%u}",
+                      i ? "," : "", a.mac[0], a.mac[1], a.mac[2], a.mac[3], a.mac[4], a.mac[5], a.rssi, a.ch);
+    }
+    len += snprintf(body + len, sizeof body - len, "]");
+  }
+  if (len > 0 && len < (int)sizeof body - 2) { body[len++] = '}'; body[len] = 0; }
 
   JsonDocument doc;
   int code = httpPostJson("/api/location", body, doc);
@@ -473,6 +518,12 @@ void postLocation(uint32_t& nextIntervalMs) {
     g_net.okCount++;
     g_net.approved = doc["approved"] | false;
     strlcpy(g_net.reason, doc["reason"] | "", sizeof g_net.reason);
+    {
+      const char* ps = doc["pos"]["src"] | "";
+      g_posSrc = !strcmp(ps, "gps") ? 1 : !strcmp(ps, "wifi") ? 2 : !strcmp(ps, "manual") ? 3 : !strcmp(ps, "last") ? 4 : 0;
+      g_posAcc = (uint16_t)(doc["pos"]["acc"] | 0);
+      g_wifiOk = doc["wifi_ok"] | true;
+    }
     g_net.haveNear = doc["nearest"].is<JsonObject>();
     if (g_net.haveNear) {
       strlcpy(g_net.nearName, doc["nearest"]["name"] | "?", sizeof g_net.nearName);
@@ -485,8 +536,8 @@ void postLocation(uint32_t& nextIntervalMs) {
     parseNav(doc["nav"]);
 #endif
     nextIntervalMs = doc["next_post_ms"] | 1000;
-    Serial.printf("[net] ok approved=%d fix=%d near=%s %.1fm active=%d reason=%s\n", g_net.approved, g.fix,
-                  g_net.haveNear ? g_net.nearName : "-", g_net.nearDist, g_net.nearActive, g_net.reason);
+    Serial.printf("[net] ok approved=%d fix=%d pos=%u/%um near=%s %.1fm active=%d reason=%s\n", g_net.approved, g.fix,
+                  (unsigned)g_posSrc, (unsigned)g_posAcc, g_net.haveNear ? g_net.nearName : "-", g_net.nearDist, g_net.nearActive, g_net.reason);
   } else {
     g_net.serverOk = false;
     g_net.failCount++;
@@ -663,6 +714,8 @@ void drawScreen() {
   else if (n.authFail)       { big = "BAD KEY";     strcpy(detail, "Check DEVICE_KEY"); bg = C_RED; }
   else if (!n.serverOk)      { big = "NO SERVER";   snprintf(detail, sizeof detail, "Retrying (%lu)", (unsigned long)n.failCount); bg = C_RED; }
   else if (!n.approved)      { big = "PENDING";     strcpy(detail, "Waiting for HQ");   bg = C_AMBER; }
+  else if (!g.fix && !g.hold && g_posSrc == 2) { big = "WIFI POS"; snprintf(detail, sizeof detail, "~%um, GPS searching", (unsigned)(g_posAcc > 999 ? 999 : g_posAcc)); bg = C_AMBER; }
+  else if (!g.fix && !g.hold && g_posSrc == 3) { big = "PINNED POS"; strcpy(detail, "Set by HQ, no GPS"); bg = C_AMBER; }
   else if (!g.fix && g.hold) { big = "GPS WEAK";    gpsWhyText(g, detail, sizeof detail); bg = C_AMBER; }
   else if (millis() > 8000 && !g.fix && (g.why == GW_NODATA || g.why == GW_GARBAGE || g.why == GW_STOPPED))
                              { big = "NO GPS DATA"; gpsWhyText(g, detail, sizeof detail); bg = C_RED; }

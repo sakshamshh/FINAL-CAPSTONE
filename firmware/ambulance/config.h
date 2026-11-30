@@ -65,4 +65,5 @@ static const WifiCred WIFI_NETWORKS[] = {
 #define GPS_HOLD_MS        15000  // after losing the fix keep showing the last position this long (underpass, trees)
 #define GPS_AUTOBAUD       1      // if no valid sentences for 4 s, try other baud rates and remember the one that works
 #define GPS_STATUS_LOG_MS  5000   // one [gps] status line on the serial monitor this often
+#define WIFI_SCAN_EVERY_MS 12000  // while GPS has no fix: scan Wi-Fi this often so the server can estimate the position
 #define GPS_ECHO_NMEA      0      // 1 = copy raw GPS sentences to the serial monitor

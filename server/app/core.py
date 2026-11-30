@@ -11,6 +11,8 @@ from .geofence import NAV_MAX_HDOP, NAV_MIN_SATS, Eval, Fix, Geofence, LightRef,
 from .nav import Missions
 
 STALE_S = 10.0            # ambulance with no post for this long is released
+GPS_FRESH_S = 8.0         # a GPS position this young beats Wi-Fi and manual ones
+WIFI_FRESH_S = 45.0       # a Wi-Fi position this young is still used
 LIGHT_STALE_S = 20.0      # light with no status for this long is shown offline
 YELLOW_CLEAR_S = 4.0      # manual green -> red always passes through yellow for this long
 OVERRIDE_MODES = {"normal", "red", "yellow", "green", "off"}
@@ -35,6 +37,13 @@ class Ambulance:
     last_persist: float = 0.0
     fw: str = ""
     last_nav: Any = None                    # last Fix good enough for navigation (weaker than a light trigger)
+    # where lat/lng came from: gps, wifi, manual (pinned by HQ), last (old, nothing newer). Only gps may move a light.
+    pos_src: str = ""
+    pos_acc: Optional[float] = None         # metres, when known
+    pos_ts: float = 0.0                     # monotonic time lat/lng was last set
+    wifi_fix: Any = None                    # (lat, lng, acc_m, ts)
+    wifi_state: str = ""                    # "", no_key, no_aps, not_found, error, ok
+    manual: Any = None                      # (lat, lng, ts), cleared when GPS takes over
 
 
 @dataclass
@@ -168,8 +177,80 @@ class Hub:
         # map position: pending units always, approved units only when the fix was accepted
         if fix and (nav_ok or not amb.approved) and not (abs(lat) < 1e-6 and abs(lng) < 1e-6):
             amb.lat, amb.lng = lat, lng
+            amb.pos_src, amb.pos_acc, amb.pos_ts = "gps", (None if hdop is None else round(hdop * 5.0, 1)), now
+            amb.manual = None                       # real GPS is back: a hand-placed pin is no longer needed
+        else:
+            self._fallback_position(amb, now)
         return {"approved": amb.approved, "accepted": accepted, "nav_ok": nav_ok, "reason": reason,
-                "nearest": self.nearest(amb_id)}
+                "nearest": self.nearest(amb_id), "pos": self.pos_view(amb)}
+
+    # ---------- position when GPS cannot provide one ----------
+    # Order: fresh GPS, then a pin placed by HQ, then Wi-Fi positioning, then the last known place.
+    # Wi-Fi and manual positions only feed the map and navigation. They never reach the geofence,
+    # so they cannot turn a light green.
+    @staticmethod
+    def _gps_fresh(amb: Ambulance, now: float) -> bool:
+        return amb.pos_src == "gps" and now - amb.pos_ts <= GPS_FRESH_S
+
+    def _fallback_position(self, amb: Ambulance, now: float) -> bool:
+        if self._gps_fresh(amb, now):
+            return False
+        if amb.manual is not None:
+            lat, lng, _ts = amb.manual
+            return self._apply_pos(amb, lat, lng, 0.0, "manual", now)
+        if amb.wifi_fix is not None and now - amb.wifi_fix[3] <= WIFI_FRESH_S:
+            lat, lng, acc, _ts = amb.wifi_fix
+            return self._apply_pos(amb, lat, lng, acc, "wifi", now)
+        if amb.lat is not None and amb.pos_src != "last":
+            amb.pos_src = "last"
+            return True
+        return False
+
+    @staticmethod
+    def _apply_pos(amb: Ambulance, lat: float, lng: float, acc: float, src: str, now: float) -> bool:
+        changed = amb.pos_src != src or amb.lat != lat or amb.lng != lng
+        amb.lat, amb.lng, amb.pos_src, amb.pos_acc, amb.pos_ts = lat, lng, src, acc, now
+        return changed
+
+    def set_wifi_position(self, amb_id: str, lat: float, lng: float, acc: float,
+                          now: Optional[float] = None) -> bool:
+        """A Wi-Fi lookup finished. True when it moved the ambulance (navigation should update)."""
+        now = time.monotonic() if now is None else now
+        amb = self.ambulances.get(amb_id)
+        if amb is None:
+            return False
+        amb.wifi_fix = (lat, lng, acc, now)
+        amb.wifi_state = "ok"
+        if self._gps_fresh(amb, now) or amb.manual is not None:
+            return False
+        return self._apply_pos(amb, lat, lng, acc, "wifi", now)
+
+    def set_manual_position(self, amb_id: str, lat: float, lng: float,
+                            now: Optional[float] = None) -> Optional[Ambulance]:
+        now = time.monotonic() if now is None else now
+        amb = self.ambulances.get(amb_id)
+        if amb is None:
+            return None
+        amb.manual = (lat, lng, now)
+        if not self._gps_fresh(amb, now):
+            self._apply_pos(amb, lat, lng, 0.0, "manual", now)
+        self.log("info", f"{self._amb_label(amb_id)} position set by HQ")
+        return amb
+
+    def clear_manual_position(self, amb_id: str, now: Optional[float] = None) -> Optional[Ambulance]:
+        now = time.monotonic() if now is None else now
+        amb = self.ambulances.get(amb_id)
+        if amb is None:
+            return None
+        amb.manual = None
+        if amb.pos_src == "manual":
+            amb.pos_src = ""
+            self._fallback_position(amb, now)
+        return amb
+
+    @staticmethod
+    def pos_view(amb: Ambulance) -> Dict[str, Any]:
+        return {"src": amb.pos_src, "acc": None if amb.pos_acc is None else round(amb.pos_acc)}
 
     def nearest(self, amb_id: str) -> Optional[Dict[str, Any]]:
         ev = self.evals.get(amb_id)
@@ -317,6 +398,9 @@ class Hub:
                 "lat": a.lat, "lng": a.lng, "speed_kmh": round(a.speed_ms * 3.6, 1),
                 "course": a.course, "sats": a.sats, "hdop": a.hdop, "fix": a.fix,
                 "reason": a.reject_reason, "age_s": age, "fw": a.fw,
+                "pos_src": a.pos_src, "pos_acc": None if a.pos_acc is None else round(a.pos_acc),
+                "pos_age_s": None if not a.pos_ts else round(now - a.pos_ts, 1),
+                "wifi_state": a.wifi_state, "manual": a.manual is not None,
                 "online": age is not None and age <= STALE_S,
                 "zones": self.geo.active_lights(a.id),
                 "nearest": self.nearest(a.id) if a.approved else None,
