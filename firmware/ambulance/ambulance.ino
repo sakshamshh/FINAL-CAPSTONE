@@ -422,13 +422,15 @@ void runAction() {
   g_actKind = 0; g_actBusy = false;
 }
 
-// Downloads the current map picture into the free buffer. Returns true when a new frame is ready.
-bool fetchMap() {
+// Downloads the current map picture into the free buffer.
+// Returns 0 = nothing new, 1 = a complete frame, 2 = a frame with blank tiles (the server is still downloading them: ask again soon).
+int fetchMap() {
   int w;
   { Lock l;
     if (g_mapDecode != 0 && g_mapReady != 0) w = 0;
     else if (g_mapDecode != 1 && g_mapReady != 1) w = 1;
-    else return false; }
+    else return 0; }
+  uint32_t t0Map = millis();
   char url[160];
   MapView v;
   { Lock l; v = g_view; }
@@ -436,10 +438,12 @@ bool fetchMap() {
            SERVER_URL, g_id, NAV_MAP_H, v.dz, v.px, v.py, v.ov ? 1 : 0);
   http.setReuse(true);
   http.setTimeout(4000);
-  if (!http.begin(secureClient, url)) return false;
+  if (!http.begin(secureClient, url)) return 0;
   http.addHeader("X-Device-Key", DEVICE_KEY);
+  static const char* kHdr[] = {"X-Map-Partial"};
+  http.collectHeaders(kHdr, 1);
   int code = http.GET();
-  bool ok = false;
+  bool ok = false, part = false;
   if (code == 200) {
     int len = http.getSize();
     if (len > 0 && len <= MAP_BUF_MAX) {
@@ -452,11 +456,13 @@ bool fetchMap() {
         else vTaskDelay(1);
       }
       if (got == len) { Lock l; g_mapReady = w; g_mapLen = len; g_mapAt = millis(); ok = true; }
+      part = http.header("X-Map-Partial").length() > 0;
     }
   }
   http.end();
   if (!ok) secureClient.stop();
-  return ok;
+  Serial.printf("[map] HTTP %d %u ms %s\n", code, (unsigned)(millis() - t0Map), ok ? (part ? "frame with blank tiles" : "frame ok") : "FAILED");
+  return ok ? (part ? 2 : 1) : 0;
 }
 #endif
 
@@ -594,6 +600,8 @@ void netTask(void*) {
   if (!g_mapBuf[0] || !g_mapBuf[1]) Serial.println("[nav] not enough memory for the map picture");
   uint32_t lastMapAt = 0;
   int32_t lastMapRev = -1;
+  uint8_t mapTries = 0;
+  bool mapRetry = false;                 // last picture was incomplete or failed: ask again soon
 #endif
   bool registered = false, wasUp = false;
   uint32_t nextPost = 0, lastOk = millis(), lastReg = 0;
@@ -642,11 +650,13 @@ void netTask(void*) {
       { Lock l; want = g_net.approved && g_net.serverOk && g_net.nav.active && g_net.nav.phase != 1;
         rev = g_net.nav.mapRev ^ (int32_t)(g_view.rev * 2654435761u); near = g_net.nearActive; }
       if (!want) lastMapRev = -1;
-      // fetch right after a position post so the next post is never held up for long
-      else if (g_mapBuf[0] && g_mapBuf[1] && rev != lastMapRev && (int32_t)(nextPost - millis()) > 650 &&
-               millis() - lastMapAt >= (near ? 2500UL : 900UL)) {
+      else if (g_mapBuf[0] && g_mapBuf[1] && rev != lastMapRev &&
+               millis() - lastMapAt >= (mapRetry ? 800UL : (near ? 2500UL : 900UL))) {
         lastMapAt = millis();
-        if (fetchMap()) lastMapRev = rev;
+        int r = fetchMap();
+        if (r == 1) { lastMapRev = rev; mapRetry = false; mapTries = 0; }
+        else if (++mapTries >= 6) { if (r == 2) lastMapRev = rev; mapRetry = false; mapTries = 0; }   // give up fast retries (tile server down)
+        else mapRetry = true;            // blank tiles or a failed download: try again after 0.8 s
       }
     }
 #endif

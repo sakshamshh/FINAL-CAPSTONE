@@ -9,7 +9,7 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Tuple
 
@@ -42,15 +42,21 @@ def metres_per_px(lat: float, z: int) -> float:
 
 
 class TileSource:
+    FAIL_COOLDOWN_S = 3.0        # a tile that failed is tried again after this long (it used to be 20 s of grey)
+    FRAME_DEADLINE_S = 2.5       # a picture is sent after this long even if some tiles are still downloading
+
     def __init__(self, url: str = TILE_URL, capacity: int = 700,
                  fetcher: Optional[Callable[[int, int, int], Optional[bytes]]] = None) -> None:
         self.url = url
         self.capacity = capacity
         self.cache: "OrderedDict[Tuple[int,int,int], Image.Image]" = OrderedDict()
         self.failed: dict = {}
+        self.inflight: dict = {}
         self.lock = threading.Lock()
         self.fetcher = fetcher or self._http
         self.pool = ThreadPoolExecutor(max_workers=6)
+        self.warm_pool = ThreadPoolExecutor(max_workers=2)      # background warming never queues in front of a picture
+        self._warmed: dict = {}
         self._client: Optional[httpx.Client] = None
 
     def _http(self, z: int, x: int, y: int) -> Optional[bytes]:
@@ -65,19 +71,20 @@ class TileSource:
         ImageDraw.Draw(im).rectangle((0, 0, 255, 255), outline=(220, 220, 214))
         return im
 
-    def get(self, z: int, x: int, y: int) -> Image.Image:
+    def _load(self, z: int, x: int, y: int) -> Tuple[Image.Image, bool]:
+        """The tile and whether it is the real one (False = a blank stands in for it)."""
         n = 2 ** z
         if y < 0 or y >= n:
-            return self._blank()
+            return self._blank(), True
         x %= n
         key = (z, x, y)
         with self.lock:
             hit = self.cache.get(key)
             if hit is not None:
                 self.cache.move_to_end(key)
-                return hit
+                return hit, True
             if self.failed.get(key, 0) > time.time():
-                return self._blank()
+                return self._blank(), False
         try:
             data = self.fetcher(z, x, y)
             if not data:
@@ -87,18 +94,75 @@ class TileSource:
                 im = im.resize((256, 256))
         except Exception:  # noqa: BLE001
             with self.lock:
-                self.failed[key] = time.time() + 20
-            return self._blank()
+                self.failed[key] = time.time() + self.FAIL_COOLDOWN_S
+            return self._blank(), False
         with self.lock:
             self.cache[key] = im
+            self.failed.pop(key, None)
             while len(self.cache) > self.capacity:
                 self.cache.popitem(last=False)
-        return im
+        return im, True
 
-    def many(self, z: int, xs: range, ys: range) -> dict:
+    def get(self, z: int, x: int, y: int) -> Image.Image:
+        return self._load(z, x, y)[0]
+
+    def _submit(self, pool: ThreadPoolExecutor, z: int, x: int, y: int) -> Future:
+        """One download per tile at a time: a second request for the same tile waits for the first."""
+        n = 2 ** z
+        key = (z, x % n, y)
+        with self.lock:
+            f = self.inflight.get(key)
+            if f is not None:
+                return f
+            f = pool.submit(self._load, z, key[1], y)
+            self.inflight[key] = f
+        f.add_done_callback(lambda _f, k=key: self._done(k))
+        return f
+
+    def _done(self, key) -> None:
+        with self.lock:
+            self.inflight.pop(key, None)
+
+    def many(self, z: int, xs: range, ys: range, deadline: Optional[float] = None) -> Tuple[dict, bool]:
+        """Tiles for a picture. Waits at most `deadline` seconds; a tile that is late (or failed) is a blank
+        for this picture and keeps downloading, so the next picture has it. Returns (tiles, complete)."""
+        dl = self.FRAME_DEADLINE_S if deadline is None else deadline
         keys = [(x, y) for y in ys for x in xs]
-        futs = {k: self.pool.submit(self.get, z, k[0], k[1]) for k in keys}
-        return {k: f.result() for k, f in futs.items()}
+        futs = {k: self._submit(self.pool, z, k[0], k[1]) for k in keys}
+        wait(list(futs.values()), timeout=dl)
+        out, complete = {}, True
+        for k, f in futs.items():
+            if f.done():
+                im, ok = f.result()
+                complete = complete and ok
+            else:
+                im, complete = self._blank(), False
+            out[k] = im
+        return out, complete
+
+    def warm(self, lat: float, lng: float, zooms: Tuple[int, ...] = (17, 16, 18), half_px: int = 220,
+             tag: Optional[str] = None) -> int:
+        """Start downloading the tiles around a point in the background (a pin, an ambulance on a job), so the
+        first picture there is not waiting for them. With a tag, does nothing until the point moves to another tile."""
+        z0 = zooms[0]
+        wx, wy = world_px(lat, lng, z0)
+        cell = (int(wx // 256), int(wy // 256))
+        if tag is not None:
+            with self.lock:
+                if self._warmed.get(tag) == cell:
+                    return 0
+                self._warmed[tag] = cell
+        started = 0
+        for z in zooms:
+            wx, wy = world_px(lat, lng, z)
+            for ty in range(int((wy - half_px) // 256), int((wy + half_px) // 256) + 1):
+                for tx in range(int((wx - half_px) // 256), int((wx + half_px) // 256) + 1):
+                    with self.lock:
+                        have = (z, tx % (2 ** z), ty) in self.cache
+                    if not have and 0 <= ty < 2 ** z:
+                        self._submit(self.warm_pool, z, tx, ty)
+                        started += 1
+        return started
 
 
 @dataclass
@@ -148,7 +212,8 @@ def pick_zoom(speed_kmh: float) -> int:
     return 17
 
 
-def render(req: MapReq, tiles: TileSource, max_bytes: int = MAX_BYTES) -> bytes:
+def render(req: MapReq, tiles: TileSource, max_bytes: int = MAX_BYTES, partial: Optional[list] = None) -> bytes:
+    """JPEG of the map. If some tiles were not ready in time, they are blank and True is appended to `partial`."""
     w, h, z = req.w, req.h, req.zoom
     if req.overview:
         ax, ay = w / 2.0, h / 2.0
@@ -162,7 +227,9 @@ def render(req: MapReq, tiles: TileSource, max_bytes: int = MAX_BYTES) -> bytes:
     canvas = Image.new("RGB", (S, S), (236, 236, 232))
     tx0, tx1 = ox // 256, (ox + S - 1) // 256
     ty0, ty1 = oy // 256, (oy + S - 1) // 256
-    got = tiles.many(z, range(tx0, tx1 + 1), range(ty0, ty1 + 1))
+    got, complete = tiles.many(z, range(tx0, tx1 + 1), range(ty0, ty1 + 1))
+    if not complete and partial is not None:
+        partial.append(True)
     for (tx, ty), im in got.items():
         canvas.paste(im, (tx * 256 - ox, ty * 256 - oy))
 

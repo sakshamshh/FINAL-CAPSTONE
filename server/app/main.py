@@ -370,6 +370,8 @@ async def location(body: LocationIn):
     if mission is not None and (res["nav_ok"] or amb.pos_src in ("manual", "wifi")):
         hub.missions.track(body.id, now_m)
         kick_route(mission)
+        if amb.lat is not None and amb.lng is not None:
+            tiles.warm(amb.lat, amb.lng, zooms=(17, 16), tag=body.id)    # on a job: keep the tiles around us ready
     wifi_on = bool(getattr(providers, "wifi_enabled", False))
     if body.aps and not res["nav_ok"] and wifi_on and not hub._gps_fresh(amb, now_m):
         kick_wifi(body.id, [a.model_dump() for a in body.aps])
@@ -395,6 +397,7 @@ async def set_position(amb_id: str, body: PositionIn):
     if amb is None:
         raise HTTPException(404, "unknown ambulance")
     persist(store.save_ambulance, amb_row(amb))
+    tiles.warm(body.lat, body.lng, tag=amb_id)       # the map under the pin starts downloading now
     mission = hub.missions.by_amb.get(amb_id)
     if mission is not None:
         hub.missions.track(amb_id, time.monotonic())
@@ -660,8 +663,12 @@ async def nav_map(amb_id: str, w: int = Query(240, ge=96, le=320), h: int = Quer
             pts.append((amb.lat + 0.0005, amb.lng + 0.0005))
         req.zoom, (req.lat, req.lng) = fit_zoom(pts, w, h)
         req.amb, req.overview = (amb.lat, amb.lng), True
-    jpg = await asyncio.get_running_loop().run_in_executor(None, render_map, req, tiles)
-    return Response(jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+    partial: list = []
+    jpg = await asyncio.get_running_loop().run_in_executor(None, lambda: render_map(req, tiles, partial=partial))
+    headers = {"Cache-Control": "no-store"}
+    if partial:
+        headers["X-Map-Partial"] = "1"          # some tiles were still downloading: the ambulance asks again soon
+    return Response(jpg, media_type="image/jpeg", headers=headers)
 
 
 # ---------- firmware (over-the-internet updates) ----------
