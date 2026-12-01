@@ -294,9 +294,7 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
     if (N.approx)  { bg = C_AMBER; strcpy(small, "Straight line, no roads"); }
     if (N.off)     { bg = C_AMBER; strcpy(small, "Off route, finding a way"); }
   }
-  if (g_posSrc == 5) {
-    /* demo drive: HQ moves the unit, keep the navigation text and say nothing about GPS */
-  } else if (!g.fix && !g.hold && (g_posSrc == 2 || g_posSrc == 3)) {
+  if (!g.fix && !g.hold && (g_posSrc == 2 || g_posSrc == 3)) {
     bg = C_AMBER;
     if (g_posSrc == 2) snprintf(small, sizeof small, "Wi-Fi position ~%um, no GPS", (unsigned)(g_posAcc > 999 ? 999 : g_posAcc));
     else strcpy(small, "Position set by HQ, no GPS");

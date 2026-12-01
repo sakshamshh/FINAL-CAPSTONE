@@ -772,11 +772,11 @@ function createAmb(a){
   var warn=el("div","warn"); warn.appendChild(icon("warn",15)); warn.appendChild(el("span"));
   var figs=el("dl","figs"); [["Speed","speed"],["Heading","head"],["Position","gps"]].forEach(function(f){ var d=el("div"); d.appendChild(el("dt",null,f[0])); var dd=el("dd"); d.appendChild(dd); figs.appendChild(d); });
   var near=el("div","near"); var tx=el("div","txt"); tx.appendChild(el("span")); tx.appendChild(el("span")); var mt=el("div","meter"); mt.appendChild(el("b")); mt.appendChild(el("u")); near.appendChild(tx); near.appendChild(mt);
-  var pinrow=el("div","acts"); var pinb=el("button","btn","Set position on map"); pinb.type="button"; var unpin=el("button","btn quiet","Clear pin"); unpin.type="button"; var demob=el("button","btn solid","Start demo drive"); demob.type="button"; var stopb=el("button","btn","Stop demo drive"); stopb.type="button"; pinrow.appendChild(pinb); pinrow.appendChild(unpin); pinrow.appendChild(demob); pinrow.appendChild(stopb);
+  var pinrow=el("div","acts"); var pinb=el("button","btn","Set position on map"); pinb.type="button"; var unpin=el("button","btn quiet","Clear pin"); unpin.type="button"; pinrow.appendChild(pinb); pinrow.appendChild(unpin);
   var rm=el("div","acts split"); var rmb=el("button","btn quiet danger","Remove ambulance"); rmb.type="button"; rm.appendChild(rmb); var idl=el("span","hint"); rm.appendChild(idl);
   more.appendChild(warn); more.appendChild(figs); more.appendChild(near); more.appendChild(pinrow); more.appendChild(rm);
   r.appendChild(lead); r.appendChild(name); r.appendChild(trail); r.appendChild(st); r.appendChild(more);
-  r._r={nm:nm,sm:sm,st:st,tag:tag,act:act1,warn:warn,figs:figs,near:near,more:more,rmb:rmb,idl:idl,ic:ic,pinb:pinb,unpin:unpin,demob:demob,stopb:stopb};
+  r._r={nm:nm,sm:sm,st:st,tag:tag,act:act1,warn:warn,figs:figs,near:near,more:more,rmb:rmb,idl:idl,ic:ic,pinb:pinb,unpin:unpin};
   r.addEventListener("click", function(){ select("amb", r.dataset.key.slice(4)); });
   r.addEventListener("keydown", function(e){ if((e.key==="Enter"||e.key===" ") && e.target===r){ e.preventDefault(); r.click(); } });
   return r;
@@ -791,7 +791,6 @@ function updateAmb(r, a){
   var stateText;
   if(st==="pending") stateText = a.online ? "Reporting its position, not approved yet" : "Waiting for approval";
   else if(st==="offline") stateText = "Last heard "+dur(a.age_s==null?0:a.age_s)+" ago";
-  else if(a.demo && !(a.zones && a.zones.length)) stateText = "Demo drive in progress, "+(a.demo_kmh||40)+" km/h";
   else if(a.zones && a.zones.length) stateText = "Holding "+a.zones.length+(a.zones.length===1?" light":" lights")+" green";
   else if(a.mission) stateText = missionWords(a.mission);
   else stateText = "On the road, no light needs to change";
@@ -804,8 +803,7 @@ function updateAmb(r, a){
   if(open){
     var gpsNow = a.pos_src==="gps";
     var bad = a.online && (!a.fix || a.reason), note="";
-    if(a.demo) note="Demo drive: HQ is moving this ambulance along its route. The lights react exactly as they would to real GPS.";
-    else if(a.online && !gpsNow && a.pos_src==="wifi") note="No GPS fix. Using a Wi-Fi position, about "+fmtMeters(a.pos_acc||100)+". Lights only react to real GPS.";
+    if(a.online && !gpsNow && a.pos_src==="wifi") note="No GPS fix. Using a Wi-Fi position, about "+fmtMeters(a.pos_acc||100)+". Lights only react to real GPS.";
     else if(a.online && !gpsNow && a.pos_src==="manual") note="No GPS fix. Position pinned by HQ. Lights only react to real GPS.";
     else if(bad) note = a.reason ? (REASON[a.reason]||a.reason) : "No GPS fix yet";
     if(a.online && !gpsNow && !a.fix){
@@ -817,16 +815,12 @@ function updateAmb(r, a){
     dd[0].textContent=""; dd[1].textContent=""; dd[2].textContent="";
     if(a.online && a.speed_kmh!=null){ dd[0].append(String(Math.round(a.speed_kmh))); dd[0].appendChild(el("small",null,"km/h")); } else dd[0].textContent="None";
     dd[1].textContent = (a.online && a.course!=null && a.speed_kmh>2) ? compass(a.course).replace("north-","N").replace("south-","S").replace("north","N").replace("south","S").replace("east","E").replace("west","W") : "None";
-    if(a.pos_src==="demo"){ dd[2].append("Demo"); dd[2].appendChild(el("small",null,"simulated")); }
-    else if(a.pos_src==="wifi"){ dd[2].append("Wi-Fi"); dd[2].appendChild(el("small",null,"about "+fmtMeters(a.pos_acc||100))); }
+    if(a.pos_src==="wifi"){ dd[2].append("Wi-Fi"); dd[2].appendChild(el("small",null,"about "+fmtMeters(a.pos_acc||100))); }
     else if(a.pos_src==="manual"){ dd[2].append("Pinned"); dd[2].appendChild(el("small",null,"by HQ")); }
     else if(a.pos_src==="last"){ dd[2].append("Old"); dd[2].appendChild(el("small",null,"last known")); }
     else if(a.sats!=null){ dd[2].append(a.sats+" sats"); if(a.hdop!=null) dd[2].appendChild(el("small",null,"HDOP "+a.hdop.toFixed(1))); } else dd[2].textContent="None";
     x.pinb.onclick=function(e){ e.stopPropagation(); beginPin(id); };
     x.unpin.hidden=!a.manual;
-    x.demob.hidden=!a.approved || !!a.demo; x.stopb.hidden=!a.demo;
-    x.demob.onclick=function(e){ e.stopPropagation(); act(api("POST","/api/ambulances/"+encodeURIComponent(id)+"/demo",{speed_kmh:40}),"Demo drive started. The ambulance now follows its route"); };
-    x.stopb.onclick=function(e){ e.stopPropagation(); act(api("DELETE","/api/ambulances/"+encodeURIComponent(id)+"/demo"),"Demo drive stopped"); };
     x.unpin.onclick=function(e){ e.stopPropagation(); act(api("DELETE","/api/ambulances/"+encodeURIComponent(id)+"/position"),"Pin cleared"); };
     var n=a.nearest;
     x.near.hidden=!n;

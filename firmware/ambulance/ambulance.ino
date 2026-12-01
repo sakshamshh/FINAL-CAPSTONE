@@ -486,7 +486,7 @@ void postLocation(uint32_t& nextIntervalMs) {
   GpsSnap g;
   { Lock l; g = g_gps; }
 
-  bool wantAps = !g.fix && !g.hold && g_wifiOk && g_posSrc != 5 && millis() > 6000;
+  bool wantAps = !g.fix && !g.hold && g_wifiOk && millis() > 6000;
   static uint32_t lastScan = 0;
   if (wantAps && (lastScan == 0 || millis() - lastScan > WIFI_SCAN_EVERY_MS)) { scanAps(); lastScan = millis(); }
 
@@ -520,7 +520,7 @@ void postLocation(uint32_t& nextIntervalMs) {
     strlcpy(g_net.reason, doc["reason"] | "", sizeof g_net.reason);
     {
       const char* ps = doc["pos"]["src"] | "";
-      g_posSrc = !strcmp(ps, "gps") ? 1 : !strcmp(ps, "wifi") ? 2 : !strcmp(ps, "manual") ? 3 : !strcmp(ps, "last") ? 4 : !strcmp(ps, "demo") ? 5 : 0;
+      g_posSrc = !strcmp(ps, "gps") ? 1 : !strcmp(ps, "wifi") ? 2 : !strcmp(ps, "manual") ? 3 : !strcmp(ps, "last") ? 4 : 0;
       g_posAcc = (uint16_t)(doc["pos"]["acc"] | 0);
       g_wifiOk = doc["wifi_ok"] | true;
     }
@@ -714,8 +714,6 @@ void drawScreen() {
   else if (n.authFail)       { big = "BAD KEY";     strcpy(detail, "Check DEVICE_KEY"); bg = C_RED; }
   else if (!n.serverOk)      { big = "NO SERVER";   snprintf(detail, sizeof detail, "Retrying (%lu)", (unsigned long)n.failCount); bg = C_RED; }
   else if (!n.approved)      { big = "PENDING";     strcpy(detail, "Waiting for HQ");   bg = C_AMBER; }
-  else if (g_posSrc == 5 && n.nearActive) { big = "PRIORITY"; strcpy(detail, "Light turning green"); bg = C_GREEN; }
-  else if (g_posSrc == 5)    { big = "DEMO DRIVE"; strcpy(detail, "Route simulated by HQ"); bg = C_BLUE; }
   else if (!g.fix && !g.hold && g_posSrc == 2) { big = "WIFI POS"; snprintf(detail, sizeof detail, "~%um, GPS searching", (unsigned)(g_posAcc > 999 ? 999 : g_posAcc)); bg = C_AMBER; }
   else if (!g.fix && !g.hold && g_posSrc == 3) { big = "PINNED POS"; strcpy(detail, "Set by HQ, no GPS"); bg = C_AMBER; }
   else if (!g.fix && g.hold) { big = "GPS WEAK";    gpsWhyText(g, detail, sizeof detail); bg = C_AMBER; }

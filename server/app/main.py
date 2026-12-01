@@ -213,7 +213,6 @@ async def ticker() -> None:
     while True:
         await asyncio.sleep(1.0)
         try:
-            hub.sim_tick()
             hub.sweep()
             await push_changed()
             beat += 1.0
@@ -319,10 +318,6 @@ class PickIn(BaseModel):
     i: int = Field(ge=0, le=9)
 
 
-class DemoIn(BaseModel):
-    speed_kmh: float = Field(40.0, ge=5, le=120)
-
-
 class OverrideIn(BaseModel):
     mode: Literal["normal", "red", "yellow", "green", "off"]
     hold_s: Optional[int] = Field(None, ge=5, le=3600)      # manual hold ends by itself after this long
@@ -352,12 +347,8 @@ async def register(body: RegisterIn):
 @app.post("/api/location", dependencies=[Depends(require_device)])
 async def location(body: LocationIn):
     is_new = body.id not in hub.ambulances
-    existing = hub.ambulances.get(body.id)
-    if existing is not None and existing.sim is not None:
-        res = hub.touch_device(body.id, body.fw)          # demo drive: HQ moves the unit, the device position is ignored
-    else:
-        res = hub.post_location(body.id, body.lat, body.lng, body.speed_kmh, body.course,
-                                body.sats, body.hdop, body.fix, fw=body.fw)
+    res = hub.post_location(body.id, body.lat, body.lng, body.speed_kmh, body.course,
+                            body.sats, body.hdop, body.fix, fw=body.fw)
     amb = hub.ambulances[body.id]
     now = time.monotonic()
     if is_new or now - amb.last_persist > PERSIST_EVERY_S:
@@ -408,31 +399,6 @@ async def clear_position(amb_id: str):
         raise HTTPException(404, "unknown ambulance")
     await push_changed()
     return {"ok": True, "pos": hub.pos_view(amb)}
-
-
-@app.post("/api/ambulances/{amb_id}/demo", dependencies=[Depends(require_admin)])
-async def demo_start(amb_id: str, body: DemoIn = DemoIn()):
-    """Demo drive: HQ moves the ambulance along its route, so the map, the lights and the ambulance
-    screen can be shown without a GPS fix. Needs an approved ambulance with an emergency and a route."""
-    try:
-        amb = hub.start_demo(amb_id, body.speed_kmh)
-    except PermissionError as exc:
-        raise HTTPException(409, str(exc))
-    except LookupError as exc:
-        raise HTTPException(409, str(exc))
-    if amb is None:
-        raise HTTPException(404, "unknown ambulance")
-    await push_changed()
-    return {"ok": True, "speed_kmh": body.speed_kmh}
-
-
-@app.delete("/api/ambulances/{amb_id}/demo", dependencies=[Depends(require_admin)])
-async def demo_stop(amb_id: str):
-    if amb_id not in hub.ambulances:
-        raise HTTPException(404, "unknown ambulance")
-    hub.stop_demo(amb_id)
-    await push_changed()
-    return {"ok": True}
 
 
 @app.post("/api/ambulances/{amb_id}/approve", dependencies=[Depends(require_admin)])
