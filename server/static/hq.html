@@ -714,7 +714,7 @@ map.on("click", function(e){
   if(!placing) return;
   var p=placing; endPlace();
   if(p.kind==="light") act(api("PATCH","/api/lights/"+encodeURIComponent(p.id),{lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6)}),"Light placed");
-  else if(p.kind==="ambpos") act(api("PUT","/api/ambulances/"+encodeURIComponent(p.id)+"/position",{lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6)}),"Position set. Real GPS replaces it as soon as it has a fix");
+  else if(p.kind==="ambpos") act(api("PUT","/api/ambulances/"+encodeURIComponent(p.id)+"/position",{lat:+e.latlng.lat.toFixed(6),lng:+e.latlng.lng.toFixed(6)}),"Pin set. Lights react to it while it is inside their radius. Real GPS replaces it as soon as it has a fix");
   else openDispatch(e.latlng);
 });
 
@@ -804,7 +804,7 @@ function updateAmb(r, a){
     var gpsNow = a.pos_src==="gps";
     var bad = a.online && (!a.fix || a.reason), note="";
     if(a.online && !gpsNow && a.pos_src==="wifi") note="No GPS fix. Using a Wi-Fi position, about "+fmtMeters(a.pos_acc||100)+". Lights only react to real GPS.";
-    else if(a.online && !gpsNow && a.pos_src==="manual") note="No GPS fix. Position pinned by HQ. Lights only react to real GPS.";
+    else if(a.online && !gpsNow && a.pos_src==="manual") note="No GPS fix. Position pinned by HQ: lights react to the pin like to GPS, until real GPS returns.";
     else if(bad) note = a.reason ? (REASON[a.reason]||a.reason) : "No GPS fix yet";
     if(a.online && !gpsNow && !a.fix){
       if(a.wifi_state==="off" && !snap.wifi_locate) note += (note?" ":"")+"Wi-Fi positioning is turned off on the server.";

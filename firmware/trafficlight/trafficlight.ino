@@ -5,10 +5,11 @@
 //
 // Behaviour
 //   NORMAL    runs its own red -> green -> yellow cycle (also the fail-safe)
-//   PRIORITY  server says an ambulance is approaching: hold GREEN
+//   PRIORITY  server says an ambulance is in the zone: YELLOW blinks ENTER_BLINKS times (5), then GREEN is held
+//   When priority ends: YELLOW blinks EXIT_BLINKS times (3), then RED, then the normal cycle resumes
 //   red/yellow/green/off   HQ override
 //   If the server link drops or goes silent for FAILSAFE_MS the light returns to the normal cycle.
-//   When priority or an override ends: GREEN -> YELLOW (3 s) -> RED, then the cycle resumes.
+//   When an HQ override ends: GREEN -> YELLOW (3 s) -> RED, then the cycle resumes.
 
 #include <WiFi.h>
 #include <WiFiMulti.h>
@@ -16,6 +17,20 @@
 #include <ArduinoJson.h>
 #include <ArduinoOTA.h>
 #include "config.h"
+
+// priority hand-over blinks (defaults, config.h may override them)
+#ifndef ENTER_BLINKS
+#define ENTER_BLINKS 5          // yellow blinks before green is held
+#endif
+#ifndef EXIT_BLINKS
+#define EXIT_BLINKS  3          // yellow blinks before red
+#endif
+#ifndef BLINK_ON_MS
+#define BLINK_ON_MS  500UL
+#endif
+#ifndef BLINK_OFF_MS
+#define BLINK_OFF_MS 400UL
+#endif
 
 #define FW_KIND     "trafficlight"
 #define FW_BASE_URL "https://" SERVER_HOST
@@ -26,7 +41,8 @@ WebSocketsClient ws;
 
 enum Cmd : uint8_t { CMD_NORMAL, CMD_PRIORITY, CMD_RED, CMD_YELLOW, CMD_GREEN, CMD_OFF };
 enum Lamp : uint8_t { L_OFF, L_RED, L_YELLOW, L_GREEN };
-enum Phase : uint8_t { PH_RED, PH_GREEN, PH_YELLOW };   // types stay above the first function (Arduino auto-prototypes)
+enum Phase : uint8_t { PH_RED, PH_GREEN, PH_YELLOW };
+enum Seq : uint8_t { SQ_NONE, SQ_ENTER, SQ_EXIT };   // types stay above the first function (Arduino auto-prototypes)
 
 volatile uint8_t  g_cmd = CMD_NORMAL;
 volatile uint32_t g_cmdAt = 0;      // millis() of the last server message
@@ -64,6 +80,9 @@ const char* cmdName(uint8_t c) {
 Phase phase = PH_RED;
 uint32_t phaseStart = 0;
 bool wasOverridden = false;
+Seq seq = SQ_NONE;              // yellow-blink hand-over in progress
+uint32_t seqStart = 0;
+bool inPriority = false;        // priority is on, or its exit blinks are still running
 
 void startPhase(Phase p) {
   phase = p;
@@ -76,12 +95,49 @@ uint8_t effectiveCmd() {
   return g_cmd;
 }
 
+// yellow blinks for the hand-over; true once all blinks are done
+bool blinkDone(uint8_t blinks) {
+  uint32_t el = millis() - seqStart;
+  uint32_t period = BLINK_ON_MS + BLINK_OFF_MS;
+  if (el >= (uint32_t)blinks * period) return true;
+  uint8_t want = (el % period) < BLINK_ON_MS ? L_YELLOW : L_OFF;
+  if (g_lamp != want) setLamp(want);
+  return false;
+}
+
 void updateLamps() {
   uint8_t c = effectiveCmd();
   g_effective = c;
 
+  if (c == CMD_PRIORITY) {
+    if (!inPriority || seq == SQ_EXIT) {         // an ambulance arrives (or comes back mid-exit): blink, then green
+      inPriority = true;
+      seq = SQ_ENTER;
+      seqStart = millis();
+    }
+    wasOverridden = true;
+    if (seq == SQ_ENTER) {
+      if (!blinkDone(ENTER_BLINKS)) return;
+      seq = SQ_NONE;
+    }
+    if (g_lamp != L_GREEN) setLamp(L_GREEN);
+    return;
+  }
+  if (inPriority) {
+    if (c == CMD_NORMAL) {                       // priority over (or the link was lost): blink, then red
+      if (seq != SQ_EXIT) { seq = SQ_EXIT; seqStart = millis(); }
+      if (!blinkDone(EXIT_BLINKS)) return;
+      inPriority = false;
+      seq = SQ_NONE;
+      wasOverridden = false;
+      startPhase(PH_RED);                        // the normal cycle resumes from red
+      return;
+    }
+    inPriority = false;                          // an HQ override takes over: handled below
+    seq = SQ_NONE;
+  }
+
   switch (c) {
-    case CMD_PRIORITY: if (g_lamp != L_GREEN)  setLamp(L_GREEN);  wasOverridden = true; return;
     case CMD_GREEN:    if (g_lamp != L_GREEN)  setLamp(L_GREEN);  wasOverridden = true; return;
     case CMD_RED:      if (g_lamp != L_RED)    setLamp(L_RED);    wasOverridden = true; return;
     case CMD_YELLOW:   if (g_lamp != L_YELLOW) setLamp(L_YELLOW); wasOverridden = true; return;

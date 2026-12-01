@@ -1,4 +1,4 @@
-"""Wi-Fi positioning and manual pins: the demo must never sit on "no position", and neither may move a light."""
+"""Wi-Fi positioning and manual pins: the demo must never sit on "no position". A Wi-Fi position never moves a light (pins do: see test_pin.py)."""
 import asyncio
 import json
 import os

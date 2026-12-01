@@ -150,6 +150,8 @@ class Hub:
                     speed_ms=None if speed_kmh is None else max(0.0, speed_kmh) / 3.6,
                     course=course, sats=sats, hdop=hdop, valid=bool(fix))
             refs = [LightRef(l.id, l.lat, l.lng, l.radius_m) for l in self.lights.values() if l.placed]
+            if amb.manual is not None and not reject_reason(f, None):
+                self.geo.release_all(amb_id)            # a good GPS fix is back: drop what the pin was holding
             before = set(self.geo.active_lights(amb_id))
             result = self.geo.update(amb_id, f, refs)
             tr = self.geo.track(amb_id)
@@ -178,7 +180,11 @@ class Hub:
         if fix and (nav_ok or not amb.approved) and not (abs(lat) < 1e-6 and abs(lng) < 1e-6):
             amb.lat, amb.lng = lat, lng
             amb.pos_src, amb.pos_acc, amb.pos_ts = "gps", (None if hdop is None else round(hdop * 5.0, 1)), now
-            amb.manual = None                       # real GPS is back: a hand-placed pin is no longer needed
+            if amb.manual is not None:              # real GPS is back: a hand-placed pin is no longer needed
+                amb.manual = None
+                if not accepted:                    # only a weak fix: nothing may keep a light held by the old pin
+                    self.geo.release_all(amb_id)
+                    self.evals.pop(amb_id, None)
         else:
             self._fallback_position(amb, now)
         return {"approved": amb.approved, "accepted": accepted, "nav_ok": nav_ok, "reason": reason,
@@ -186,8 +192,8 @@ class Hub:
 
     # ---------- position when GPS cannot provide one ----------
     # Order: fresh GPS, then a pin placed by HQ, then Wi-Fi positioning, then the last known place.
-    # Wi-Fi and manual positions only feed the map and navigation. They never reach the geofence,
-    # so they cannot turn a light green.
+    # A Wi-Fi position only feeds the map and navigation: it never turns a light green.
+    # A pin placed by HQ does trigger lights (pin_eval): inside a light's radius means priority.
     @staticmethod
     def _gps_fresh(amb: Ambulance, now: float) -> bool:
         return amb.pos_src == "gps" and now - amb.pos_ts <= GPS_FRESH_S
@@ -235,7 +241,24 @@ class Hub:
         if not self._gps_fresh(amb, now):
             self._apply_pos(amb, lat, lng, 0.0, "manual", now)
         self.log("info", f"{self._amb_label(amb_id)} position set by HQ")
+        self.pin_eval(amb)
         return amb
+
+    def pin_eval(self, amb: Ambulance) -> bool:
+        """Lights react to a pin while the pin is what the ambulance position comes from. True if anything changed."""
+        if amb.manual is None or not amb.approved or amb.pos_src != "manual":
+            return False
+        lat, lng, _ts = amb.manual
+        refs = [LightRef(l.id, l.lat, l.lng, l.radius_m) for l in self.lights.values() if l.placed]
+        before = set(self.geo.active_lights(amb.id))
+        result = self.geo.pin_update(amb.id, lat, lng, refs)
+        self.evals[amb.id] = {e.light_id: e for e in result}
+        after = set(self.geo.active_lights(amb.id))
+        for lid in sorted(after - before):
+            self.log("zone", f"{self._amb_label(amb.id)} (pinned) entered {self._light_label(lid)}: priority on")
+        for lid in sorted(before - after):
+            self.log("zone", f"{self._amb_label(amb.id)} (pinned) left {self._light_label(lid)}: back to normal")
+        return after != before
 
     def clear_manual_position(self, amb_id: str, now: Optional[float] = None) -> Optional[Ambulance]:
         now = time.monotonic() if now is None else now
@@ -246,6 +269,11 @@ class Hub:
         if amb.pos_src == "manual":
             amb.pos_src = ""
             self._fallback_position(amb, now)
+        if self.geo.active_lights(amb_id) and amb.pos_src != "gps":
+            self.log("zone", f"{self._amb_label(amb_id)} pin cleared: lights released")
+        if amb.pos_src != "gps":
+            self.geo.release_all(amb_id)
+            self.evals.pop(amb_id, None)
         return amb
 
     @staticmethod
@@ -376,6 +404,10 @@ class Hub:
                 self.log("override", f"Manual hold on {light.name or light.id} ended, back on automatic")
                 changed = True
         for amb_id, amb in self.ambulances.items():
+            if amb.manual is not None:
+                # a pin is deliberate: it holds its lights until HQ moves or clears it; also follows lights moved or added
+                changed = self.pin_eval(amb) or changed
+                continue
             # staleness is measured from the last ACCEPTED fix, so a unit that keeps
             # posting "no fix" cannot hold a light green
             if amb.last_good is not None and now - amb.last_good > STALE_S:

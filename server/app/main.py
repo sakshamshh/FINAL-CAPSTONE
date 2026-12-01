@@ -379,7 +379,7 @@ def snapshot():
 
 @app.put("/api/ambulances/{amb_id}/position", dependencies=[Depends(require_admin)])
 async def set_position(amb_id: str, body: PositionIn):
-    """HQ pins an ambulance on the map. Used until real GPS comes back; never moves a light."""
+    """HQ pins an ambulance on the map. Used until real GPS comes back; lights react to the pin like to GPS."""
     amb = hub.set_manual_position(amb_id, body.lat, body.lng)
     if amb is None:
         raise HTTPException(404, "unknown ambulance")

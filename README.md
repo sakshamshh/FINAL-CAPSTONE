@@ -14,7 +14,7 @@ The server decides. The ambulance only reports its position; the light only obey
    - `ADMIN_KEY`  password for the HQ page
    - `DEVICE_KEY` shared key for the two ESP32 units (letters, digits, - _ only)
    - `SUPABASE_URL`, `SUPABASE_KEY` (service-role key). Optional: without them the server runs in memory only.
-   - Optional Wi-Fi positioning (no key needed): an ambulance with no GPS fix gets an approximate position (about 20-150 m, where the networks are known) from the Wi-Fi around it, using the free beaconDB service. It moves the map dot and navigation only, never a traffic light. `GEOLOCATION_URL` swaps the service (same /v1/geolocate format, `GEOLOCATION_API_KEY` if it wants one), `GEOLOCATION_URL=off` disables it. HQ can also pin an ambulance by hand (ambulance row, "Set position on map").
+   - Optional Wi-Fi positioning (no key needed): an ambulance with no GPS fix gets an approximate position (about 20-150 m, where the networks are known) from the Wi-Fi around it, using the free beaconDB service. It moves the map dot and navigation only, never a traffic light. `GEOLOCATION_URL` swaps the service (same /v1/geolocate format, `GEOLOCATION_API_KEY` if it wants one), `GEOLOCATION_URL=off` disables it. HQ can also pin an ambulance by hand (ambulance row, "Set position on map"): this is the backup when GPS fails. A pin triggers lights like GPS does: a light goes to priority while the pin is inside its radius, and back to normal when the pin is moved out or cleared. Real GPS replaces the pin as soon as it has a good fix.
 4. Open `https://<your-app>.onrender.com/`, enter the admin key.
 
 Free Render sleeps when idle: open `/health` a minute before the demo.

@@ -37,3 +37,10 @@ static const WifiCred WIFI_NETWORKS[] = {
 #define YELLOW_MS    3000UL
 #define FAILSAFE_MS 15000UL     // no message from the server for this long -> back to the normal cycle
 #define BOOT_LAMP_TEST 1
+
+// ---- Priority hand-over (optional; these are the defaults) ----
+// Ambulance enters the zone: yellow blinks ENTER_BLINKS times, then green. It leaves: yellow blinks EXIT_BLINKS times, then red.
+#define ENTER_BLINKS 5
+#define EXIT_BLINKS  3
+#define BLINK_ON_MS  500UL
+#define BLINK_OFF_MS 400UL

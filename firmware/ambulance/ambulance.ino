@@ -715,6 +715,7 @@ void drawScreen() {
   else if (!n.serverOk)      { big = "NO SERVER";   snprintf(detail, sizeof detail, "Retrying (%lu)", (unsigned long)n.failCount); bg = C_RED; }
   else if (!n.approved)      { big = "PENDING";     strcpy(detail, "Waiting for HQ");   bg = C_AMBER; }
   else if (!g.fix && !g.hold && g_posSrc == 2) { big = "WIFI POS"; snprintf(detail, sizeof detail, "~%um, GPS searching", (unsigned)(g_posAcc > 999 ? 999 : g_posAcc)); bg = C_AMBER; }
+  else if (!g.fix && !g.hold && g_posSrc == 3 && n.nearActive) { big = "PRIORITY"; strcpy(detail, "Light turning green (pin)"); bg = C_GREEN; }
   else if (!g.fix && !g.hold && g_posSrc == 3) { big = "PINNED POS"; strcpy(detail, "Set by HQ, no GPS"); bg = C_AMBER; }
   else if (!g.fix && g.hold) { big = "GPS WEAK";    gpsWhyText(g, detail, sizeof detail); bg = C_AMBER; }
   else if (millis() > 8000 && !g.fix && (g.why == GW_NODATA || g.why == GW_GARBAGE || g.why == GW_STOPPED))

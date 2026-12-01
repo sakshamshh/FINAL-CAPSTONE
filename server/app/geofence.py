@@ -130,6 +130,33 @@ class Geofence:
     def forget(self, amb_id: str) -> None:
         self.tracks.pop(amb_id, None)
 
+    def pin_update(self, amb_id: str, lat: float, lng: float, lights: List[LightRef]) -> List[Eval]:
+        """HQ pinned the ambulance by hand: a light is in priority while the pin is inside its radius.
+        A pin has no speed or direction, so the strict GPS rules (moving, approaching) do not apply."""
+        t = self.track(amb_id)
+        out: List[Eval] = []
+        seen = set()
+        for lt in lights:
+            seen.add(lt.id)
+            d = haversine_m(lat, lng, lt.lat, lt.lng)
+            if d <= lt.radius_m:
+                z = t.zones.get(lt.id)
+                if z is None:
+                    t.zones[lt.id] = _Zone(min_dist=d)
+                else:
+                    z.min_dist = min(z.min_dist, d)
+            else:
+                t.zones.pop(lt.id, None)
+            out.append(Eval(lt.id, d, lt.radius_m, lt.id in t.zones, None))
+        for gone in [k for k in t.zones if k not in seen]:
+            del t.zones[gone]
+        t.last = None                       # the next real fix must not be jump-checked against a hand-placed point
+        t.anchor = None
+        t.derived_course = None
+        t.speed_ms = 0.0
+        t.course = None
+        return out
+
     def release_all(self, amb_id: str) -> None:
         t = self.tracks.get(amb_id)
         if t:
