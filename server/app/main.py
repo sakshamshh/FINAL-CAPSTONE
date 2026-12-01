@@ -379,6 +379,7 @@ async def location(body: LocationIn):
         amb.wifi_state = "off"
     res["wifi_ok"] = wifi_on
     res["nav"] = hub.missions.device_view(body.id, now_m)
+    res["map_rev"] = hub.missions.free_map_rev(body.id)      # for the map shown while pinned, with no job
     await push_changed()
     res["next_post_ms"] = 1000 if res["approved"] else 3000
     return res

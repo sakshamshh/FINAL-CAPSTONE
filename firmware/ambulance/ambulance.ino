@@ -98,6 +98,7 @@ struct NetSnap {
   bool approved = false;
   bool haveNear = false;
   bool nearActive = false;
+  int32_t pinRev = 0;           // changes when the map shown while pinned (no job) needs redrawing
   char nearName[24] = "";
   float nearDist = 0;
   char reason[20] = "";
@@ -530,6 +531,7 @@ void postLocation(uint32_t& nextIntervalMs) {
       g_posAcc = (uint16_t)(doc["pos"]["acc"] | 0);
       g_wifiOk = doc["wifi_ok"] | true;
     }
+    g_net.pinRev = doc["map_rev"] | 0;
     g_net.haveNear = doc["nearest"].is<JsonObject>();
     if (g_net.haveNear) {
       strlcpy(g_net.nearName, doc["nearest"]["name"] | "?", sizeof g_net.nearName);
@@ -647,8 +649,10 @@ void netTask(void*) {
 #if TOUCH_ENABLED
     {
       bool want, near; int32_t rev;
-      { Lock l; want = g_net.approved && g_net.serverOk && g_net.nav.active && g_net.nav.phase != 1;
-        rev = g_net.nav.mapRev ^ (int32_t)(g_view.rev * 2654435761u); near = g_net.nearActive; }
+      { Lock l;
+        bool job = g_net.nav.active, pin = !job && g_posSrc == 3;           // a job, or just a pin set by HQ: both show the map
+        want = g_net.approved && g_net.serverOk && ((job && g_net.nav.phase != 1) || pin);
+        rev = (job ? g_net.nav.mapRev : g_net.pinRev) ^ (int32_t)(g_view.rev * 2654435761u); near = g_net.nearActive; }
       if (!want) lastMapRev = -1;
       else if (g_mapBuf[0] && g_mapBuf[1] && rev != lastMapRev &&
                millis() - lastMapAt >= (mapRetry ? 800UL : (near ? 2500UL : 900UL))) {

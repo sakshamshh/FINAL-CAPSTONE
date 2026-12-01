@@ -128,3 +128,26 @@ def test_endpoint_marks_a_partial_picture_and_pin_warms_the_tiles():
         settle(m.tiles)
         r = c.get("/api/nav/amb-1/map.jpg", headers=DEV)
         assert r.status_code == 200 and "x-map-partial" not in r.headers
+
+
+def test_pinned_ambulance_with_no_job_gets_a_map_and_a_revision_that_follows_the_pin_and_the_lamps():
+    m.hub.__init__()
+    m.hq_clients.clear()
+    m.tiles = TileSource(fetcher=lambda z, x, y: png())
+    m.hub.upsert_light("tl-1", "Light 1", LAT, LNG, 50.0)
+    with TestClient(m.app) as c:
+        post = lambda: c.post("/api/location", headers=DEV, json={"id": "amb-1", "lat": 0.0, "lng": 0.0, "speed_kmh": 0.0,
+                                                                  "course": 0.0, "sats": 0, "hdop": 99.0, "fix": False}).json()
+        post()
+        m.hub.set_approved("amb-1", True)
+        assert c.put("/api/ambulances/amb-1/position", headers=ADM, json={"lat": LAT + 0.0003, "lng": LNG}).status_code == 200
+        a = post()
+        assert a["nav"] is None and a["pos"]["src"] == "manual" and isinstance(a["map_rev"], int) and a["map_rev"] > 0
+        assert post()["map_rev"] == a["map_rev"]                              # nothing changed: no redraw
+        r = c.get("/api/nav/amb-1/map.jpg", headers=DEV)                      # no job needed for the picture
+        assert r.status_code == 200 and Image.open(io.BytesIO(r.content)).size == (240, 208)
+        assert c.put("/api/ambulances/amb-1/position", headers=ADM, json={"lat": LAT + 0.0010, "lng": LNG}).status_code == 200
+        b = post()
+        assert b["map_rev"] != a["map_rev"]                                   # pin moved: redraw
+        m.hub.lights["tl-1"].lamp = "green"
+        assert post()["map_rev"] != b["map_rev"]                              # lamp colour changed: redraw

@@ -427,6 +427,15 @@ class Missions:
         pos = (round((amb.lat or 0) * 25000), round((amb.lng or 0) * 25000)) if amb else (0, 0)
         return hash((m.id, m.rev, m.phase, pos, int(m.heading // 12), lamps)) & 0x7FFFFFFF
 
+    def free_map_rev(self, amb_id: str) -> int:
+        """Same idea as map_rev, for an ambulance with no job (a pin on the map): changes when the picture should be redrawn."""
+        amb = self.hub.ambulances.get(amb_id)
+        if amb is None:
+            return 0
+        lamps = tuple(sorted((l.id, l.lamp or "", round(l.radius_m)) for l in self.hub.lights.values() if l.placed))
+        pos = (round((amb.lat or 0) * 25000), round((amb.lng or 0) * 25000))
+        return hash((amb_id, pos, lamps)) & 0x7FFFFFFF
+
     def device_view(self, amb_id: str, now: float) -> Optional[Dict[str, Any]]:
         m = self.by_amb.get(amb_id)
         if m is None:

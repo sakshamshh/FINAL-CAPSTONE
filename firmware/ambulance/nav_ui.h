@@ -278,7 +278,14 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
   char big[24] = "", small[40] = "";
   uint8_t arrow = 255;
   bool failRecent = g_failShown && millis() - g_failShown < 2500;
-  if (!N.haveRoute) {
+  const bool pinOnly = !N.active;                  // pinned by HQ with no job: map plus the nearest light, no route
+  bool nearAct = false, haveNear = false; char nName[24] = ""; float nDist = 0;
+  { Lock l; nearAct = g_net.nearActive; haveNear = g_net.haveNear; strlcpy(nName, g_net.nearName, sizeof nName); nDist = g_net.nearDist; }
+  if (pinOnly) {
+    strcpy(big, nearAct ? "PRIORITY" : "PINNED");
+    strcpy(small, nearAct ? "Light turning green" : "Position set by HQ");
+    bg = nearAct ? C_GREEN : C_AMBER;
+  } else if (!N.haveRoute) {
     strcpy(big, "ROUTE...");
     snprintf(small, sizeof small, N.phase == 2 ? "To %s" : "Getting the route", N.dest);
   } else {
@@ -294,7 +301,8 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
     if (N.approx)  { bg = C_AMBER; strcpy(small, "Straight line, no roads"); }
     if (N.off)     { bg = C_AMBER; strcpy(small, "Off route, finding a way"); }
   }
-  if (!g.fix && !g.hold && (g_posSrc == 2 || g_posSrc == 3)) {
+  if (pinOnly) {
+  } else if (!g.fix && !g.hold && (g_posSrc == 2 || g_posSrc == 3)) {
     bg = C_AMBER;
     if (g_posSrc == 2) snprintf(small, sizeof small, "Wi-Fi position ~%um, no GPS", (unsigned)(g_posAcc > 999 ? 999 : g_posAcc));
     else strcpy(small, "Position set by HQ, no GPS");
@@ -311,7 +319,7 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
   drawFld(N_TT, small, 0xFFFF, bg);
 
   // ---- bottom bar
-  bool showBtn = N.haveRoute && N.arrive;
+  bool showBtn = !pinOnly && N.haveRoute && N.arrive;
   bool busy = g_actBusy;
   if (showBtn != g_btnShown || (showBtn && busy != g_btnBusy)) {
     g_btnShown = showBtn; g_btnBusy = busy;
@@ -325,7 +333,18 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
   }
   if (!showBtn) {
     char a[28], b[16], c[16], d[16];
-    if (N.haveRoute && N.haveLight) {
+    if (pinOnly) {
+      if (haveNear) {
+        snprintf(a, sizeof a, "Nearest: %s", nName);
+        char fitted[28]; navFit(fitted, sizeof fitted, a, 24);
+        navDist((uint32_t)(nDist < 0 ? 0 : nDist), b, sizeof b);
+        drawFld(N_LN, fitted, C_TEXT, C_BG);
+        drawFld(N_LD, b, nearAct ? C_LAMPG : C_TEXT, C_BG);
+      } else {
+        drawFld(N_LN, "No traffic light placed", C_DIM, C_BG);
+        drawFld(N_LD, "--", C_DIM, C_BG);
+      }
+    } else if (N.haveRoute && N.haveLight) {
       snprintf(a, sizeof a, N.lightOnRoute ? "%s" : "Nearest: %s", N.lightName);
       char fitted[28]; navFit(fitted, sizeof fitted, a, 24);
       navDist(N.lightM, b, sizeof b);
@@ -335,7 +354,7 @@ static void updateNav(const NavSnap& N, const GpsSnap& g) {
       drawFld(N_LN, N.haveRoute ? "No traffic light placed" : "", C_DIM, C_BG);
       drawFld(N_LD, N.haveRoute ? "--" : "", C_DIM, C_BG);
     }
-    if (N.haveRoute) { navDist(N.remM, c, sizeof c); navEta(N.etaS, d, sizeof d); }
+    if (N.haveRoute && !pinOnly) { navDist(N.remM, c, sizeof c); navEta(N.etaS, d, sizeof d); }
     else { c[0] = 0; d[0] = 0; }
     drawFld(N_RD, c, C_TEXT, C_BG);
     drawFld(N_ET, d, C_DIM, C_BG);
@@ -405,6 +424,7 @@ static void navLoop() {
 
   UiMode want = UI_IDLE;
   if (n.approved && N.active) want = (N.phase == 1) ? UI_CHOOSE : UI_NAV;
+  else if (n.approved && g_posSrc == 3) want = UI_NAV;                 // pinned by HQ, no job: show the map anyway
   if (!N.active) g_alertKey = 0;
 
   if (g_ui == UI_ALERT) {                       // hold the alert a moment, unless the job disappears
@@ -412,7 +432,7 @@ static void navLoop() {
     if ((int32_t)(millis() - g_alertUntil) < 0) return;
     navEnter(want, N);
   } else if (want != g_ui) {
-    if (want == UI_NAV && N.phase == 0 && navHash(N.label) != g_alertKey && g_ui == UI_IDLE) {
+    if (want == UI_NAV && N.active && N.phase == 0 && navHash(N.label) != g_alertKey && g_ui == UI_IDLE) {
       g_alertKey = navHash(N.label);
       navEnter(UI_ALERT, N);
       return;
@@ -434,7 +454,7 @@ static void navLoop() {
         else if (b == B_MINUS) viewZoom(-1);
         else if (b == B_OVER) viewOverview();
         else viewReset();
-      } else if (N.haveRoute && N.arrive && ty >= 266 && !g_actBusy) {
+      } else if (N.active && N.haveRoute && N.arrive && ty >= 266 && !g_actBusy) {
         requestAction(N.phase == 0 ? 1 : 3, 0);
       }
     } else if (gest == G_DRAG && ty >= NAV_MAP_Y && ty < NAV_MAP_Y + NAV_MAP_H && mapBtnAt(tx, ty) == B_NONE) {
