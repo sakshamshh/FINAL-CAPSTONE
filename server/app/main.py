@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .core import Hub
+from .core import LIGHT_CFG_LIMITS, Hub
 from .firmware import KINDS, FirmwareStore
 from .mapimg import MapLight, MapReq, TileSource, fit_zoom, pick_zoom, render as render_map
 from .nav import downsample, straight_route
@@ -73,6 +73,7 @@ def full_snapshot() -> dict:
     snap = hub.snapshot()
     snap["firmware"] = {k: firmware.info(k) for k in KINDS}
     snap["wifi_locate"] = bool(getattr(providers, "wifi_enabled", False))
+    snap["light_cfg"] = hub.light_cfg_view()
     return snap
 
 
@@ -318,6 +319,16 @@ class PickIn(BaseModel):
     i: int = Field(ge=0, le=9)
 
 
+class LightCfgIn(BaseModel):
+    red_ms: Optional[int] = Field(None, ge=LIGHT_CFG_LIMITS["red_ms"][0], le=LIGHT_CFG_LIMITS["red_ms"][1])
+    green_ms: Optional[int] = Field(None, ge=LIGHT_CFG_LIMITS["green_ms"][0], le=LIGHT_CFG_LIMITS["green_ms"][1])
+    yellow_ms: Optional[int] = Field(None, ge=LIGHT_CFG_LIMITS["yellow_ms"][0], le=LIGHT_CFG_LIMITS["yellow_ms"][1])
+    enter_blinks: Optional[int] = Field(None, ge=LIGHT_CFG_LIMITS["enter_blinks"][0], le=LIGHT_CFG_LIMITS["enter_blinks"][1])
+    exit_blinks: Optional[int] = Field(None, ge=LIGHT_CFG_LIMITS["exit_blinks"][0], le=LIGHT_CFG_LIMITS["exit_blinks"][1])
+    blink_on_ms: Optional[int] = Field(None, ge=LIGHT_CFG_LIMITS["blink_on_ms"][0], le=LIGHT_CFG_LIMITS["blink_on_ms"][1])
+    blink_off_ms: Optional[int] = Field(None, ge=LIGHT_CFG_LIMITS["blink_off_ms"][0], le=LIGHT_CFG_LIMITS["blink_off_ms"][1])
+
+
 class OverrideIn(BaseModel):
     mode: Literal["normal", "red", "yellow", "green", "off"]
     hold_s: Optional[int] = Field(None, ge=5, le=3600)      # manual hold ends by itself after this long
@@ -399,6 +410,35 @@ async def clear_position(amb_id: str):
         raise HTTPException(404, "unknown ambulance")
     await push_changed()
     return {"ok": True, "pos": hub.pos_view(amb)}
+
+
+@app.get("/api/settings/lights", dependencies=[Depends(require_admin)])
+def get_light_cfg():
+    return hub.light_cfg_view()
+
+
+async def push_all_lights() -> None:
+    for light in list(hub.lights.values()):
+        await push_light(light)
+    await push_hq()
+
+
+@app.put("/api/settings/lights", dependencies=[Depends(require_admin)])
+async def put_light_cfg(body: LightCfgIn):
+    """Traffic light timing for every light: normal cycle and the yellow blinks around a priority green."""
+    try:
+        hub.set_light_cfg(body.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    await push_all_lights()
+    return hub.light_cfg_view()
+
+
+@app.post("/api/settings/lights/reset", dependencies=[Depends(require_admin)])
+async def reset_light_cfg():
+    hub.set_light_cfg(reset=True)
+    await push_all_lights()
+    return hub.light_cfg_view()
 
 
 @app.post("/api/ambulances/{amb_id}/approve", dependencies=[Depends(require_admin)])
@@ -703,6 +743,8 @@ async def ws_light(ws: WebSocket, light_id: str, key: str = Query("")):
                 rssi = msg.get("rssi")
                 light.rssi = rssi if isinstance(rssi, int) else None
                 light.fw = str(msg.get("fw", ""))[:16]
+                if "cfg" in msg:
+                    hub.adopt_light_cfg(light, msg.get("cfg"))
             await push_hq()
     except WebSocketDisconnect:
         pass

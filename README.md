@@ -53,3 +53,12 @@ The first flash of each unit has to be over USB. After that:
 
 ## Tests
 `cd server && pip install -r requirements.txt pytest httpx && pytest`
+
+## Traffic light timing (HQ, no code)
+
+The "Light timing" panel in HQ sets, for every light: the red, green and yellow times of the normal cycle, how many times
+yellow blinks before the priority green (default 5) and before red after priority (default 3), and the blink speed.
+`GET/PUT /api/settings/lights`, `POST /api/settings/lights/reset`. The server pushes the values to the lights, which save
+them in flash and keep them through a power-off. After a server restart HQ shows what the lights report, so the lights'
+own saved values are never overwritten by defaults; only pressing Save takes control. The `config.h` values are just the
+first-boot defaults.

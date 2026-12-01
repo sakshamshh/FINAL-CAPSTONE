@@ -357,6 +357,16 @@ dialog .btn{height:36px;padding:0 16px}
       <div class="empty" id="lightEmpty" hidden><b>No lights yet</b>Add a light here, or power on a traffic light unit. It registers itself, then you place it on the map.</div>
     </section>
 
+    <section class="sec" id="secCfg">
+      <header><h2>Light timing</h2><span class="count" id="cfgState"></span></header>
+      <form id="cfgForm" style="padding:0 18px 14px;display:grid;gap:8px">
+        <div class="hint">Applies to every light and is saved on the lights, so it survives a power-off.</div>
+        <div id="cfgFields" style="display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center"></div>
+        <div class="acts"><button class="btn solid" type="submit" id="cfgSave">Save timing</button><button class="btn quiet" type="button" id="cfgReset">Reset to defaults</button></div>
+        <div class="hint" id="cfgNote"></div>
+      </form>
+    </section>
+
     <section class="sec" id="secFeed">
       <header><h2>Activity</h2></header>
       <ul class="feed" id="feed"></ul>
@@ -947,6 +957,45 @@ function renderFeed(){
   }, function(){});
 }
 
+var CFG_FIELDS=[
+  ["red_ms","Red time (normal cycle)","s"],["green_ms","Green time (normal cycle)","s"],["yellow_ms","Yellow time (normal cycle)","s"],
+  ["enter_blinks","Yellow blinks before priority green","n"],["exit_blinks","Yellow blinks before red after priority","n"],
+  ["blink_on_ms","Blink: lamp on","s"],["blink_off_ms","Blink: lamp off","s"]];
+var cfgDirty=false, cfgBuilt=false, cfgInputs={};
+function buildCfg(){
+  var box=$("cfgFields"); box.textContent="";
+  CFG_FIELDS.forEach(function(f){
+    var inp=el("input"); inp.type="number"; inp.step=f[2]==="s"?"0.1":"1"; inp.required=true; inp.style.cssText="width:84px;height:32px;padding:0 8px;border:1px solid #AEB6B2;border-radius:6px;font-size:13px";
+    inp.addEventListener("input", function(){ cfgDirty=true; });
+    var cell=el("span"); cell.appendChild(inp); if(f[2]==="s") cell.appendChild(el("small",null," s"));
+    box.appendChild(el("span",null,f[1])); box.appendChild(cell); cfgInputs[f[0]]=inp;
+  });
+  $("cfgForm").addEventListener("submit", function(e){
+    e.preventDefault(); var body={};
+    CFG_FIELDS.forEach(function(f){ var v=parseFloat(cfgInputs[f[0]].value); body[f[0]]=Math.round(f[2]==="s"?v*1000:v); });
+    act(api("PUT","/api/settings/lights",body),"Timing saved and sent to the lights").then(function(){ cfgDirty=false; });
+  });
+  $("cfgReset").addEventListener("click", function(){
+    act(api("POST","/api/settings/lights/reset"),"Timing reset to defaults").then(function(){ cfgDirty=false; });
+  });
+  cfgBuilt=true;
+}
+function renderCfg(){
+  var c=snap.light_cfg; if(!c) return;
+  if(!cfgBuilt) buildCfg();
+  if(!cfgDirty){
+    CFG_FIELDS.forEach(function(f){
+      var v=c.cfg[f[0]], lim=c.limits[f[0]]; var inp=cfgInputs[f[0]];
+      var shown=f[2]==="s"?String(v/1000):String(v);
+      if(inp.value!==shown && document.activeElement!==inp) inp.value=shown;
+      inp.min=f[2]==="s"?lim[0]/1000:lim[0]; inp.max=f[2]==="s"?lim[1]/1000:lim[1];
+    });
+  }
+  var st=c.lights_online? (c.lights_synced===c.lights_online ? "all "+c.lights_online+(c.lights_online===1?" light":" lights")+" on this timing" : c.lights_synced+" of "+c.lights_online+" lights on this timing") : "no light online";
+  setText($("cfgState"), st);
+  setText($("cfgNote"), c.user_set ? "" : "Showing what the lights run now. Press Save to take control from here.");
+}
+
 function renderFirmware(){
   var fw=snap.firmware||{}, list=$("fwList");
   var kinds=[["ambulance","Ambulance unit"],["trafficlight","Traffic light unit"]];
@@ -1002,7 +1051,7 @@ function renderPanel(){
   reconcile($("sosList"), sosItems, function(a){ return "mis:"+a.id; }, createMis, updateMis);
   reconcile($("ambList"), snap.ambulances, function(a){ return "amb:"+a.id; }, createAmb, updateAmb);
   reconcile($("lightList"), snap.lights, function(l){ return "light:"+l.id; }, createLight, updateLight);
-  renderFeed(); renderFirmware(); renderHud(); renderController();
+  renderFeed(); renderFirmware(); renderCfg(); renderHud(); renderController();
   var modes=snap.lights.map(function(l){return l.override||"normal";});
   markSeg($("allSeg"), modes.length && modes.every(function(m){return m===modes[0];}) ? modes[0] : "");
 }

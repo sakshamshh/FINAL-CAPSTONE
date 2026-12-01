@@ -42,8 +42,12 @@ WebSocketsClient ws;
 enum Cmd : uint8_t { CMD_NORMAL, CMD_PRIORITY, CMD_RED, CMD_YELLOW, CMD_GREEN, CMD_OFF };
 enum Lamp : uint8_t { L_OFF, L_RED, L_YELLOW, L_GREEN };
 enum Phase : uint8_t { PH_RED, PH_GREEN, PH_YELLOW };
-enum Seq : uint8_t { SQ_NONE, SQ_ENTER, SQ_EXIT };   // types stay above the first function (Arduino auto-prototypes)
+enum Seq : uint8_t { SQ_NONE, SQ_ENTER, SQ_EXIT };
 
+// Timing, changed from the HQ page and saved in flash. config.h only holds the first-boot defaults.
+struct LampCfg { uint32_t redMs, greenMs, yellowMs, enterBlinks, exitBlinks, blinkOn, blinkOff; };   // types stay above the first function (Arduino auto-prototypes)
+
+LampCfg g_cfg = { RED_MS, GREEN_MS, YELLOW_MS, ENTER_BLINKS, EXIT_BLINKS, BLINK_ON_MS, BLINK_OFF_MS };
 volatile uint8_t  g_cmd = CMD_NORMAL;
 volatile uint32_t g_cmdAt = 0;      // millis() of the last server message
 volatile bool     g_wsUp = false;
@@ -76,6 +80,50 @@ const char* cmdName(uint8_t c) {
   return n[c];
 }
 
+// ---------- settings (flash) ----------
+// The same limits the server enforces; the unit checks them again so a bad message cannot break the lamps.
+static uint32_t clampU(uint32_t v, uint32_t lo, uint32_t hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+void cfgClamp(LampCfg& c) {
+  c.redMs = clampU(c.redMs, 1000, 120000);  c.greenMs = clampU(c.greenMs, 1000, 120000);  c.yellowMs = clampU(c.yellowMs, 500, 20000);
+  c.enterBlinks = clampU(c.enterBlinks, 0, 20);  c.exitBlinks = clampU(c.exitBlinks, 0, 20);
+  c.blinkOn = clampU(c.blinkOn, 100, 3000);  c.blinkOff = clampU(c.blinkOff, 100, 3000);
+}
+
+void cfgLoad() {
+  Preferences p; p.begin("tl", true);
+  LampCfg c = g_cfg;
+  c.redMs = p.getUInt("red", c.redMs);  c.greenMs = p.getUInt("green", c.greenMs);  c.yellowMs = p.getUInt("yellow", c.yellowMs);
+  c.enterBlinks = p.getUInt("enter", c.enterBlinks);  c.exitBlinks = p.getUInt("exit", c.exitBlinks);
+  c.blinkOn = p.getUInt("bon", c.blinkOn);  c.blinkOff = p.getUInt("boff", c.blinkOff);
+  p.end();
+  cfgClamp(c);
+  g_cfg = c;
+}
+
+void cfgSave(const LampCfg& c) {
+  Preferences p; p.begin("tl", false);
+  p.putUInt("red", c.redMs);  p.putUInt("green", c.greenMs);  p.putUInt("yellow", c.yellowMs);
+  p.putUInt("enter", c.enterBlinks);  p.putUInt("exit", c.exitBlinks);
+  p.putUInt("bon", c.blinkOn);  p.putUInt("boff", c.blinkOff);
+  p.end();
+}
+
+// Takes the "cfg" object of a server message. Only a change is written to flash.
+void cfgApply(JsonObjectConst o) {
+  LampCfg c = g_cfg;
+  c.redMs = o["red_ms"] | c.redMs;  c.greenMs = o["green_ms"] | c.greenMs;  c.yellowMs = o["yellow_ms"] | c.yellowMs;
+  c.enterBlinks = o["enter_blinks"] | c.enterBlinks;  c.exitBlinks = o["exit_blinks"] | c.exitBlinks;
+  c.blinkOn = o["blink_on_ms"] | c.blinkOn;  c.blinkOff = o["blink_off_ms"] | c.blinkOff;
+  cfgClamp(c);
+  if (memcmp(&c, &g_cfg, sizeof c) == 0) return;
+  g_cfg = c;
+  cfgSave(c);
+  Serial.printf("[cfg] new timing saved: red %lu green %lu yellow %lu ms, blinks %lu/%lu\n",
+                (unsigned long)c.redMs, (unsigned long)c.greenMs, (unsigned long)c.yellowMs,
+                (unsigned long)c.enterBlinks, (unsigned long)c.exitBlinks);
+}
+
 // ---------- state machine (loop task) ----------
 Phase phase = PH_RED;
 uint32_t phaseStart = 0;
@@ -96,11 +144,11 @@ uint8_t effectiveCmd() {
 }
 
 // yellow blinks for the hand-over; true once all blinks are done
-bool blinkDone(uint8_t blinks) {
+bool blinkDone(uint32_t blinks, uint32_t onMs, uint32_t offMs) {
   uint32_t el = millis() - seqStart;
-  uint32_t period = BLINK_ON_MS + BLINK_OFF_MS;
-  if (el >= (uint32_t)blinks * period) return true;
-  uint8_t want = (el % period) < BLINK_ON_MS ? L_YELLOW : L_OFF;
+  uint32_t period = onMs + offMs;
+  if (el >= blinks * period) return true;
+  uint8_t want = (el % period) < onMs ? L_YELLOW : L_OFF;
   if (g_lamp != want) setLamp(want);
   return false;
 }
@@ -108,6 +156,7 @@ bool blinkDone(uint8_t blinks) {
 void updateLamps() {
   uint8_t c = effectiveCmd();
   g_effective = c;
+  const LampCfg cfg = g_cfg;                     // one consistent copy per pass
 
   if (c == CMD_PRIORITY) {
     if (!inPriority || seq == SQ_EXIT) {         // an ambulance arrives (or comes back mid-exit): blink, then green
@@ -117,7 +166,7 @@ void updateLamps() {
     }
     wasOverridden = true;
     if (seq == SQ_ENTER) {
-      if (!blinkDone(ENTER_BLINKS)) return;
+      if (!blinkDone(cfg.enterBlinks, cfg.blinkOn, cfg.blinkOff)) return;
       seq = SQ_NONE;
     }
     if (g_lamp != L_GREEN) setLamp(L_GREEN);
@@ -126,7 +175,7 @@ void updateLamps() {
   if (inPriority) {
     if (c == CMD_NORMAL) {                       // priority over (or the link was lost): blink, then red
       if (seq != SQ_EXIT) { seq = SQ_EXIT; seqStart = millis(); }
-      if (!blinkDone(EXIT_BLINKS)) return;
+      if (!blinkDone(cfg.exitBlinks, cfg.blinkOn, cfg.blinkOff)) return;
       inPriority = false;
       seq = SQ_NONE;
       wasOverridden = false;
@@ -152,9 +201,9 @@ void updateLamps() {
   }
   uint32_t el = millis() - phaseStart;
   switch (phase) {
-    case PH_RED:    if (el >= RED_MS)    startPhase(PH_GREEN);  break;
-    case PH_GREEN:  if (el >= GREEN_MS)  startPhase(PH_YELLOW); break;
-    case PH_YELLOW: if (el >= YELLOW_MS) startPhase(PH_RED);    break;
+    case PH_RED:    if (el >= cfg.redMs)    startPhase(PH_GREEN);  break;
+    case PH_GREEN:  if (el >= cfg.greenMs)  startPhase(PH_YELLOW); break;
+    case PH_YELLOW: if (el >= cfg.yellowMs) startPhase(PH_RED);    break;
   }
 }
 
@@ -181,6 +230,7 @@ void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
       else if (!strcmp(m, "yellow"))   c = CMD_YELLOW;
       else if (!strcmp(m, "green"))    c = CMD_GREEN;
       else if (!strcmp(m, "off"))      c = CMD_OFF;
+      if (doc["cfg"].is<JsonObject>()) cfgApply(doc["cfg"].as<JsonObjectConst>());
       if (c != g_cmd) Serial.printf("[ws] command: %s (%s)\n", m, (const char*)(doc["src"] | "?"));
       g_cmd = c;
       g_cmdAt = millis();
@@ -192,9 +242,14 @@ void onWsEvent(WStype_t type, uint8_t* payload, size_t length) {
 
 void sendStatus() {
   if (!g_wsUp) return;
-  char body[160];
-  snprintf(body, sizeof body, "{\"type\":\"status\",\"lamp\":\"%s\",\"mode\":\"%s\",\"rssi\":%d,\"fw\":\"%s\"}",
-           lampName(g_lamp), cmdName(g_effective), WiFi.RSSI(), g_fwId.c_str());
+  char body[330];
+  const LampCfg c = g_cfg;
+  snprintf(body, sizeof body, "{\"type\":\"status\",\"lamp\":\"%s\",\"mode\":\"%s\",\"rssi\":%d,\"fw\":\"%s\","
+           "\"cfg\":{\"red_ms\":%lu,\"green_ms\":%lu,\"yellow_ms\":%lu,\"enter_blinks\":%lu,\"exit_blinks\":%lu,"
+           "\"blink_on_ms\":%lu,\"blink_off_ms\":%lu}}",
+           lampName(g_lamp), cmdName(g_effective), WiFi.RSSI(), g_fwId.c_str(),
+           (unsigned long)c.redMs, (unsigned long)c.greenMs, (unsigned long)c.yellowMs,
+           (unsigned long)c.enterBlinks, (unsigned long)c.exitBlinks, (unsigned long)c.blinkOn, (unsigned long)c.blinkOff);
   ws.sendTXT(body);
 }
 
@@ -261,6 +316,7 @@ void setup() {
 #if BOOT_LAMP_TEST
   bootLampTest();
 #endif
+  cfgLoad();
   startPhase(PH_RED);
   fwInit();
 

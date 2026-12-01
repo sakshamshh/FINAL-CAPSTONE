@@ -15,6 +15,32 @@ GPS_FRESH_S = 8.0         # a GPS position this young beats Wi-Fi and manual one
 WIFI_FRESH_S = 45.0       # a Wi-Fi position this young is still used
 LIGHT_STALE_S = 20.0      # light with no status for this long is shown offline
 YELLOW_CLEAR_S = 4.0      # manual green -> red always passes through yellow for this long
+# Traffic light timing, editable from HQ and pushed to the lights (they keep it through a power-off).
+LIGHT_CFG_DEFAULTS = {"red_ms": 10000, "green_ms": 8000, "yellow_ms": 3000,
+                      "enter_blinks": 5, "exit_blinks": 3, "blink_on_ms": 500, "blink_off_ms": 400}
+LIGHT_CFG_LIMITS = {"red_ms": (1000, 120000), "green_ms": (1000, 120000), "yellow_ms": (500, 20000),
+                    "enter_blinks": (0, 20), "exit_blinks": (0, 20), "blink_on_ms": (100, 3000), "blink_off_ms": (100, 3000)}
+
+
+def clean_light_cfg(d: Any, strict: bool = True) -> Dict[str, int]:
+    """Whole numbers inside the limits. strict: a bad value raises ValueError; otherwise it is skipped."""
+    out: Dict[str, int] = {}
+    if not isinstance(d, dict):
+        if strict:
+            raise ValueError("settings must be an object")
+        return out
+    for k, v in d.items():
+        if k not in LIGHT_CFG_LIMITS:
+            continue
+        lo, hi = LIGHT_CFG_LIMITS[k]
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or int(v) != v or not (lo <= v <= hi):
+            if strict:
+                raise ValueError(f"{k} must be a whole number from {lo} to {hi}")
+            continue
+        out[k] = int(v)
+    return out
+
+
 OVERRIDE_MODES = {"normal", "red", "yellow", "green", "off"}
 
 
@@ -63,6 +89,7 @@ class Light:
     last_cmd: Optional[Dict[str, Any]] = None
     hold_until: Optional[float] = None      # monotonic; the manual hold ends by itself at this time
     pending: Optional[tuple] = None         # (mode, monotonic time): the step after the yellow clearance
+    cfg: Optional[Dict[str, int]] = None    # timing the unit says it is running
 
     @property
     def placed(self) -> bool:
@@ -76,6 +103,8 @@ class Hub:
         self.geo = Geofence()
         self.evals: Dict[str, Dict[str, Eval]] = {}   # amb_id -> light_id -> Eval
         self.seq = 0
+        self.light_cfg: Dict[str, int] = dict(LIGHT_CFG_DEFAULTS)
+        self.light_cfg_set = False                     # False: nobody changed it since boot, the lights' own values win
         self.events: deque = deque(maxlen=80)          # activity feed shown on the HQ page
         self.missions = Missions(self)                 # emergencies being navigated to
 
@@ -385,7 +414,36 @@ class Hub:
         self.seq += 1
         cmd = dict(self.command_for(light))
         cmd["seq"] = self.seq
+        if self.light_cfg_set:                         # only once HQ has chosen: never overwrite a light's saved values with defaults
+            cmd["cfg"] = dict(self.light_cfg)
         return cmd
+
+    # ---------- light timing ----------
+    def set_light_cfg(self, changes: Optional[Dict[str, Any]] = None, reset: bool = False) -> Dict[str, int]:
+        new = dict(LIGHT_CFG_DEFAULTS) if reset else dict(self.light_cfg)
+        new.update(clean_light_cfg(changes or {}))
+        if new["blink_on_ms"] + new["blink_off_ms"] < 300:
+            raise ValueError("one blink (on + off) must last at least 0.3 s")
+        self.light_cfg = new
+        self.light_cfg_set = True
+        self.log("override", "HQ reset the traffic light timing to defaults" if reset else "HQ changed the traffic light timing")
+        return new
+
+    def adopt_light_cfg(self, light: Light, reported: Any) -> None:
+        """A light told us what it runs. Remember it for display; until HQ chooses, it is also what HQ shows."""
+        cfg = clean_light_cfg(reported, strict=False)
+        if len(cfg) != len(LIGHT_CFG_DEFAULTS):
+            return
+        light.cfg = cfg
+        if not self.light_cfg_set:
+            self.light_cfg = dict(cfg)
+
+    def light_cfg_view(self) -> Dict[str, Any]:
+        lights = [l for l in self.lights.values() if l.ws is not None]
+        synced = sum(1 for l in lights if l.cfg == self.light_cfg)
+        return {"cfg": dict(self.light_cfg), "defaults": dict(LIGHT_CFG_DEFAULTS),
+                "limits": {k: list(v) for k, v in LIGHT_CFG_LIMITS.items()},
+                "user_set": self.light_cfg_set, "lights_online": len(lights), "lights_synced": synced}
 
     # ---------- housekeeping ----------
     def sweep(self, now: Optional[float] = None) -> bool:
