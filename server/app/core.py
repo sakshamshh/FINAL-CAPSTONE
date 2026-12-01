@@ -8,13 +8,15 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from .geofence import NAV_MAX_HDOP, NAV_MIN_SATS, Eval, Fix, Geofence, LightRef, reject_reason
-from .nav import Missions
+from .geofence import bearing_deg, haversine_m
+from .nav import Missions, point_at
 
 STALE_S = 10.0            # ambulance with no post for this long is released
 GPS_FRESH_S = 8.0         # a GPS position this young beats Wi-Fi and manual ones
 WIFI_FRESH_S = 45.0       # a Wi-Fi position this young is still used
 LIGHT_STALE_S = 20.0      # light with no status for this long is shown offline
 YELLOW_CLEAR_S = 4.0      # manual green -> red always passes through yellow for this long
+DEMO_SPEED_KMH = 40.0     # default speed of an HQ demo drive
 OVERRIDE_MODES = {"normal", "red", "yellow", "green", "off"}
 
 
@@ -44,6 +46,7 @@ class Ambulance:
     wifi_fix: Any = None                    # (lat, lng, acc_m, ts)
     wifi_state: str = ""                    # "", off, no_aps, not_found, error, ok
     manual: Any = None                      # (lat, lng, ts), cleared when GPS takes over
+    sim: Any = None                         # demo drive: dict(speed_ms, offset, sig, t), HQ moves the unit along its route
 
 
 @dataclass
@@ -113,6 +116,7 @@ class Hub:
             self.log("unit", f"{amb.name or amb.id} {'approved' if approved else 'revoked'}")
         amb.approved = approved
         if not approved:
+            amb.sim = None
             self.geo.release_all(amb_id)
             self.evals.pop(amb_id, None)
             if self.missions.by_amb.get(amb_id):
@@ -123,6 +127,7 @@ class Hub:
         gone = self.ambulances.pop(amb_id, None)
         if gone is None:
             return False
+        gone.sim = None
         self.log("unit", f"{gone.name or gone.id} removed")
         self.missions.drop_ambulance(amb_id)
         self.geo.forget(amb_id)
@@ -182,6 +187,88 @@ class Hub:
         else:
             self._fallback_position(amb, now)
         return {"approved": amb.approved, "accepted": accepted, "nav_ok": nav_ok, "reason": reason,
+                "nearest": self.nearest(amb_id), "pos": self.pos_view(amb)}
+
+
+    # ---------- demo drive ----------
+    # HQ drives the ambulance along its mission route and feeds the positions through the normal
+    # GPS path, so the geofence, the lights, the map and the ambulance screen all behave as on a real drive.
+    # It is a demonstration aid: HQ and the ambulance screen label it as a demo drive.
+    def start_demo(self, amb_id: str, speed_kmh: float = DEMO_SPEED_KMH,
+                   now: Optional[float] = None) -> Optional[Ambulance]:
+        now = time.monotonic() if now is None else now
+        amb = self.ambulances.get(amb_id)
+        if amb is None:
+            return None
+        if not amb.approved:
+            raise PermissionError("approve the ambulance first")
+        m = self.missions.by_amb.get(amb_id)
+        if m is None or m.route is None:
+            raise LookupError("send an emergency first, so there is a route to drive")
+        self.geo.forget(amb_id)                          # no "jump" from wherever the unit was before
+        amb.sim = {"speed_ms": max(1.0, speed_kmh / 3.6), "offset": float(m.progress_m),
+                   "sig": (m.id, m.rev), "t": now}
+        self.log("info", f"Demo drive started for {self._amb_label(amb_id)} at {round(speed_kmh)} km/h")
+        self.sim_step(amb_id, 0.0, now)
+        return amb
+
+    def stop_demo(self, amb_id: str, note: str = "Demo drive stopped") -> bool:
+        amb = self.ambulances.get(amb_id)
+        if amb is None or amb.sim is None:
+            return False
+        amb.sim = None
+        if amb.pos_src == "demo":
+            amb.pos_src = "last"
+        self.geo.release_all(amb_id)
+        self.evals.pop(amb_id, None)
+        self.log("info", f"{note}: {self._amb_label(amb_id)}")
+        return True
+
+    def sim_step(self, amb_id: str, dt: float, now: float) -> bool:
+        amb = self.ambulances.get(amb_id)
+        if amb is None or amb.sim is None:
+            return False
+        s = amb.sim
+        m = self.missions.by_amb.get(amb_id)
+        if m is None or not amb.approved:
+            self.stop_demo(amb_id, "Demo drive ended")
+            return True
+        r = m.route
+        if r is None:
+            return False                                 # waiting for the next route
+        if s["sig"] != (m.id, m.rev):                    # new route (next leg): start at its beginning
+            s["sig"] = (m.id, m.rev)
+            s["offset"] = 0.0
+        s["offset"] = min(r.length, s["offset"] + s["speed_ms"] * max(0.0, dt))
+        lat, lng = point_at(r, s["offset"])
+        ahead = point_at(r, min(r.length, s["offset"] + 15.0))
+        course = amb.course
+        if haversine_m(lat, lng, ahead[0], ahead[1]) > 3.0:
+            course = bearing_deg(lat, lng, ahead[0], ahead[1])
+        moving = s["offset"] < r.length - 0.5
+        self.post_location(amb_id, lat, lng, s["speed_ms"] * 3.6 if moving else 0.0, course, 10, 0.8, True, now=now)
+        amb.pos_src, amb.pos_acc, amb.pos_ts = "demo", 5.0, now
+        self.missions.track(amb_id, now)
+        return True
+
+    def sim_tick(self, now: Optional[float] = None) -> bool:
+        now = time.monotonic() if now is None else now
+        moved = False
+        for amb_id, amb in list(self.ambulances.items()):
+            if amb.sim is None:
+                continue
+            dt = min(2.5, max(0.0, now - amb.sim["t"]))
+            amb.sim["t"] = now
+            moved = self.sim_step(amb_id, dt, now) or moved
+        return moved
+
+    def touch_device(self, amb_id: str, fw: str = "", now: Optional[float] = None) -> Dict[str, Any]:
+        """A real device post while a demo drive is on: keep it online, ignore its own position."""
+        now = time.monotonic() if now is None else now
+        amb = self.register_ambulance(amb_id)
+        amb.last_seen = now
+        amb.fw = fw or amb.fw
+        return {"approved": amb.approved, "accepted": True, "nav_ok": True, "reason": "",
                 "nearest": self.nearest(amb_id), "pos": self.pos_view(amb)}
 
     # ---------- position when GPS cannot provide one ----------
@@ -401,6 +488,7 @@ class Hub:
                 "pos_src": a.pos_src, "pos_acc": None if a.pos_acc is None else round(a.pos_acc),
                 "pos_age_s": None if not a.pos_ts else round(now - a.pos_ts, 1),
                 "wifi_state": a.wifi_state, "manual": a.manual is not None,
+                "demo": a.sim is not None, "demo_kmh": None if a.sim is None else round(a.sim["speed_ms"] * 3.6),
                 "online": age is not None and age <= STALE_S,
                 "zones": self.geo.active_lights(a.id),
                 "nearest": self.nearest(a.id) if a.approved else None,

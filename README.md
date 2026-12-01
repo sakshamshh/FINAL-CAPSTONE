@@ -53,3 +53,13 @@ The first flash of each unit has to be over USB. After that:
 
 ## Tests
 `cd server && pip install -r requirements.txt pytest httpx && pytest`
+
+## Demo drive (no GPS needed)
+
+For a demo indoors, or when GPS has no fix: approve the ambulance, send it an emergency (so it has a route), open the
+ambulance in HQ and press **Start demo drive**. The server then moves the ambulance along its route at 40 km/h
+(`POST /api/ambulances/{id}/demo`, body `{"speed_kmh": 5..120}`; `DELETE` stops it). The positions go through the normal GPS path,
+so the map, turn-by-turn directions, the next-light distance and the geofence all behave as on a real drive, and lights on the
+route turn green as the ambulance reaches them. Place the traffic light on the route line in HQ first.
+HQ shows "Demo drive in progress" and the ambulance screen says "DEMO DRIVE" (needs the updated ambulance firmware).
+It continues into the hospital leg by itself. It stops when the emergency is closed or the ambulance is revoked.
