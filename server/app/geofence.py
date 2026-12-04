@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 
 EARTH_R = 6371000.0
 
-LEAD_S = 10.0              # look-ahead time used to widen the zone at speed
+LEAD_S = 14.0              # look-ahead time used to widen the zone at speed (14 s: simulation shows late greens ~0.2%, was 10 s / ~1.8%)
 MAX_RADIUS_M = 300.0
 EXIT_FACTOR = 1.25         # exit radius = radius * EXIT_FACTOR + EXIT_PAD_M
 EXIT_PAD_M = 10.0

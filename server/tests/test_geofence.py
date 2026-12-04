@@ -1,5 +1,5 @@
 import math
-from app.geofence import Fix, Geofence, LightRef, haversine_m, bearing_deg
+from app.geofence import Fix, Geofence, LightRef, LEAD_S, haversine_m, bearing_deg
 
 M_PER_DEG = 111194.9
 LIGHT = LightRef("L1", 30.0, 76.0, 50.0)
@@ -64,7 +64,7 @@ def test_released_after_passing():
 def test_speed_widens_zone():
     gf = Geofence()
     ev = gf.update("a", Fix(*north(-120), ts=0, speed_ms=15.0, course=0.0, sats=9, hdop=1.0), [LIGHT])
-    assert ev[0].radius_m == 150.0 and ev[0].active is True   # 15 m/s * 10 s, beyond the 50 m base
+    assert ev[0].radius_m == 15.0 * LEAD_S and ev[0].active is True   # 15 m/s * LEAD_S, beyond the 50 m base
     gf = Geofence()
     ev = gf.update("a", Fix(*north(-120), ts=0, speed_ms=2.0, course=0.0, sats=9, hdop=1.0), [LIGHT])
     assert ev[0].active is False
